@@ -1,0 +1,28 @@
+@import "tailwindcss";
+:root{--background:#f2f6f4;--foreground:#17332e;--primary:#135e50;--primary-foreground:#f6fbf9;--secondary:#e2eeea;--muted:#4b635b;--panel:#fbfdfc;--radius:.5rem}
+@theme inline{--color-background:var(--background);--color-foreground:var(--foreground);--color-primary:var(--primary);--color-primary-foreground:var(--primary-foreground);--color-secondary:var(--secondary);--color-muted:var(--muted);--color-panel:var(--panel)}
+body{margin:0;background:var(--background);color:var(--foreground);font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.6}
+input{font:inherit}a,button,input{touch-action:manipulation}a:focus-visible{outline:2px solid var(--primary);outline-offset:4px}::selection{background:#b9d9ce}
+
+/* Existing Phase 1 calm clinical tokens; app surfaces, no decorative marketing. */
+.booking-layout{display:grid;gap:3rem;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr)}
+h1{font-size:clamp(2rem,4vw,3rem);font-weight:650;line-height:1.15;letter-spacing:-.03em;margin:.8rem 0 1.5rem}
+h2{font-size:1.3rem;font-weight:650;line-height:1.35;margin:1rem 0}
+.eyebrow{color:var(--primary);font-size:.875rem;font-weight:650;margin-top:1.5rem}
+.intro{font-size:1.125rem;max-width:35rem;margin-bottom:2rem}.muted,small{color:var(--muted);font-size:.875rem}
+.booking-panel{background:var(--panel);padding:2rem;min-width:0}.booking-panel>h2{margin-top:0}
+.booking-panel label:not(.check):not(.slot){display:block;font-size:.875rem;font-weight:600;margin:1rem 0}
+.booking-panel input:not([type=checkbox]):not([type=radio]),select,textarea{display:block;width:100%;min-height:48px;background:var(--background);padding:.65rem .75rem;border:0;border-bottom:2px solid #8aa79c;border-radius:0;margin-top:.4rem;font:inherit;color:var(--foreground);box-sizing:border-box}
+textarea{min-height:6rem;resize:vertical}input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+.field-row{display:grid;grid-template-columns:1fr 1fr;gap:1rem}.steps{list-style:none;margin:2rem 0;padding:0}.steps li{display:flex;align-items:center;gap:.8rem;margin:1rem 0;font-weight:600}
+.steps span{display:grid;place-items:center;width:2rem;height:2rem;background:var(--secondary);border-radius:50%}
+.slot-list{margin:1.5rem 0;max-height:24rem;overflow-y:auto;padding:0 .4rem .4rem 0}.slot{display:flex;align-items:center;gap:.6rem;padding:.8rem .6rem;cursor:pointer;border-bottom:1px solid #c9d9d2;font-size:.875rem}.selected{background:var(--secondary)}
+.slot input,.check input{accent-color:var(--primary);width:1.1rem;height:1.1rem;flex-shrink:0}.check{display:flex;align-items:start;gap:.65rem;margin:1rem 0;font-size:.875rem}.check input{margin-top:.2rem}
+.selection{padding:1rem 0;font-size:1rem}.notice{background:var(--secondary);padding:1rem;margin:0 0 1.5rem;font-size:.875rem}.notice p{margin:.4rem 0 0}
+.actions{display:flex;align-items:center;gap:1.2rem;flex-wrap:wrap;margin:1.5rem 0}.actions a,.subtle-link,.appointment-list a{color:var(--primary);text-decoration:underline;text-underline-offset:4px}
+.form-message{font-size:.875rem;margin:1rem 0;color:#863a28;white-space:pre-wrap}.appointment-list{margin:2rem 0}.appointment-list article{padding:1.5rem 0;border-top:1px solid #c9d9d2}.detail{max-width:45rem}.detail>section{margin-top:2rem}button{cursor:pointer}
+@media(max-width:760px){.booking-layout{grid-template-columns:1fr;gap:1.5rem}.booking-panel{padding:1.25rem}.field-row{grid-template-columns:1fr}.intro{margin-bottom:1rem}.steps{margin:1rem 0}.steps li{margin:.5rem 0}main{padding-top:1rem!important}h1{font-size:2rem}.booking-panel .actions{gap:.75rem}}
+
+.booking-panel>button{margin:0 1rem 1rem 0}.booking-panel .field-row>label{margin:.5rem 0 1rem}.field-row{row-gap:.25rem}
+
+.admin-workspace{max-width:80rem;margin:auto}.admin-workspace .booking-panel{margin:1.5rem 0}.agenda-day{margin:2rem 0;padding:1.5rem;background:var(--panel)}.agenda-day h3{font-size:1.2rem;font-weight:650}.agenda-entry{display:flex;justify-content:space-between;gap:1rem;padding:1rem 0;border-top:1px solid var(--secondary);align-items:center}.admin-workspace fieldset{margin:1rem 0;padding:1rem;border:1px solid var(--muted);min-width:0}.rule-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}.patient-list li{padding:1rem 0;border-bottom:1px solid var(--secondary)}.admin-workspace button{min-height:48px}.admin-workspace p,.agenda-entry strong{overflow-wrap:anywhere}.admin-workspace form>button{margin:1rem 0}.admin-workspace input{max-width:100%}@media(max-width:760px){.agenda-entry{align-items:stretch;flex-direction:column}.rule-row{grid-template-columns:1fr}.agenda-day{padding:1rem}.admin-workspace nav{gap:.6rem}.admin-workspace nav button{flex:1 1 45%;white-space:normal}}

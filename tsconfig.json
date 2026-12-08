@@ -1,0 +1,58 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    "allowJs": false,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts",
+    ".next-e2e/types/**/*.ts",
+    ".next-e2e/dev/types/**/*.ts",
+    ".next-http/types/**/*.ts",
+    ".next-http/dev/types/**/*.ts",
+    ".next-booking/types/**/*.ts",
+    ".next-booking/dev/types/**/*.ts",
+    ".next-startup-test/dev/types/**/*.ts",
+    ".next-startup-test/dev/dev/types/**/*.ts",
+    ".next-min-node/types/**/*.ts",
+    ".next-min-node/dev/types/**/*.ts",
+    ".next-notifications/types/**/*.ts",
+    ".next-notifications/dev/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    ".next-http",
+    ".next-e2e",
+    ".next-booking",
+    ".next-startup-test",
+    ".next-min-node"
+  ]
+}

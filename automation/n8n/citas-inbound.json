@@ -1,0 +1,63 @@
+{
+  "id": "citas-phase3-inbound",
+  "name": "Citas | Inbound + ACK (CLOSED)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "Wawp origin webhook",
+      "name": "Wawp origin webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "citas-wawp-closed",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "citas-phase3-citas-wawp-closed",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "Origin guard CLOSED",
+      "name": "Origin guard CLOSED",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Pure shared implementation embedded verbatim into n8n Code nodes by build.mjs.\nfunction protocol(crypto) {\n  const fail = (code) => { throw new Error(code); };\n  const id = (s) => typeof s === 'string' && /^[A-Za-z0-9:_-]{1,160}$/.test(s);\n  // A single plain mailbox, never a Nodemailer address list or display-name syntax.\n  const validEmail = (s) => typeof s === 'string' && s.length <= 254 &&\n    /^[A-Za-z0-9.!#$%&'*+/=?^_\\x60{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.[A-Za-z]{2,63}$/.test(s);\n  const canonical = (timestamp, eventId, method, path, raw) => {\n    if (!/^\\d{10}$/.test(String(timestamp)) || !id(eventId) ||\n        method !== 'POST' || !/^\\/[A-Za-z0-9/_-]+$/.test(path)) fail('INVALID_SIGNATURE_INPUT');\n    return ['v1', timestamp, eventId, method, path,\n      crypto.createHash('sha256').update(raw).digest('hex')].join('\\n');\n  };\n  function sign(raw, eventId, path, secret, now = Date.now()) {\n    if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32) fail('HMAC_NOT_CONFIGURED');\n    const timestamp = String(Math.floor(now / 1000));\n    return {\n      'X-Citas-Key-Id': 'primary', 'X-Citas-Timestamp': timestamp,\n      'X-Citas-Event-Id': eventId,\n      'X-Citas-Signature': 'sha256=' + crypto.createHmac('sha256', secret)\n        .update(canonical(timestamp, eventId, 'POST', path, raw)).digest('hex'),\n    };\n  }\n  function verify(raw, headers, path, secret, now = Date.now()) {\n    if (!Buffer.isBuffer(raw) || raw.length > 32768) fail('INVALID_RAW_BODY');\n    const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));\n    const ts = h['x-citas-timestamp'], eventId = h['x-citas-event-id'];\n    if (h['x-citas-key-id'] !== 'primary' || !/^\\d{10}$/.test(ts) ||\n        Math.abs(now / 1000 - Number(ts)) > 300) fail('STALE_OR_INVALID_HEADERS');\n    const expected = sign(raw, eventId, path, secret, Number(ts) * 1000)['X-Citas-Signature'];\n    const given = h['x-citas-signature'];\n    if (typeof given !== 'string' || !/^sha256=[a-f0-9]{64}$/.test(given) ||\n        !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(given))) fail('INVALID_HMAC');\n    let body;\n    try { body = JSON.parse(raw.toString('utf8')); } catch { fail('INVALID_JSON'); }\n    if (!body || body.eventId !== eventId) fail('EVENT_ID_MISMATCH');\n    return body;\n  }\n  function dispatch(body, now = Date.now()) {\n    for (const key of ['eventId', 'notificationId', 'attemptId', 'lockToken']) {\n      if (!id(body[key])) fail('INVALID_DISPATCH');\n    }\n    if (typeof body.dedupeKey !== 'string' || body.dedupeKey.length > 500 ||\n        !id(body.kind)) fail('INVALID_DISPATCH');\n    if (!Number.isSafeInteger(body.attemptNo) || body.attemptNo < 1 ||\n        !Number.isFinite(Date.parse(body.expiresAt)) || Date.parse(body.expiresAt) <= now) fail('EXPIRED_OR_INVALID_ATTEMPT');\n    if (!['email', 'whatsapp'].includes(body.channel)) fail('UNSUPPORTED_CHANNEL');\n    if (typeof body.recipient !== 'string' ||\n        !(body.channel === 'email' ? validEmail(body.recipient) : /^\\+[1-9]\\d{7,14}$/.test(body.recipient))) fail('INVALID_RECIPIENT');\n    // Only these variables can reach templates; never render arbitrary clinical payload.\n    const v = body.variables;\n    const allowed = ['appointmentId', 'patientName', 'clinicName', 'clinicAddress', 'dateLabel', 'timeLabel', 'timezone', 'manageUrl', 'eventKind', 'eventAction', 'count'];\n    if (!v || typeof v !== 'object' || Array.isArray(v) ||\n        Object.keys(v).some(k => !allowed.includes(k)) ||\n        Object.entries(v).some(([k, x]) => k === 'count'\n          ? !Number.isSafeInteger(x) || x < 0 || body.kind !== 'daily_digest'\n          : typeof x !== 'string' || x.length > 500 || /[\\r\\n\\u0000]/.test(x))) fail('INVALID_TEMPLATE_VARIABLES');\n    const templates = {\n      confirmation: ['Cita confirmada', 'Su cita está confirmada.'],\n      reminder: ['Recordatorio de cita', 'Le recordamos su cita.'],\n      cancellation: ['Cita cancelada', 'Su cita ha sido cancelada.'],\n      reschedule: ['Cita reprogramada', 'Su cita ha sido reprogramada.'],\n      clinic_notice: ['Aviso de agenda', 'Se ha actualizado la agenda de la clínica.'],\n      daily_digest: ['Resumen diario', 'Resumen de agenda.'],\n      system_alert: ['Alerta del sistema', 'Incidencia operativa.'],\n    };\n    if (!Object.hasOwn(templates, body.template)) fail('UNKNOWN_TEMPLATE');\n    if (body.template !== body.kind || v.eventKind !== body.kind ||\n        !v.clinicName || !v.clinicAddress || !v.timezone) fail('INVALID_TEMPLATE_VARIABLES');\n    if (v.eventAction !== undefined && !['created', 'cancelled', 'rescheduled'].includes(v.eventAction)) fail('INVALID_EVENT_ACTION');\n    if (body.kind === 'clinic_notice') {\n      const notice = { created: 'Nueva cita en la agenda.', cancelled: 'Una cita ha sido cancelada.', rescheduled: 'Una cita ha sido reprogramada.' };\n      if (!Object.hasOwn(notice, v.eventAction)) fail('INVALID_EVENT_ACTION');\n      templates.clinic_notice[1] = notice[v.eventAction];\n    }\n    if (v.manageUrl && !/^https:\\/\\/[^\\s<>]+$/.test(v.manageUrl)) fail('INVALID_MANAGEMENT_URL');\n    const [subject, intro] = templates[body.template];\n    const message = [intro, v.clinicName, v.clinicAddress, v.dateLabel, v.timeLabel, v.timezone,\n      v.manageUrl, v.count === undefined ? undefined : `Citas: ${v.count}`].filter(Boolean).join(' ');\n    if (message.length > 1000) fail('TEMPLATE_TOO_LONG');\n    return { ...body, subject, message, templateVersion: 'phase3-v1' };\n  }\n  function request(path, body, secret, now = Date.now()) {\n    const raw = JSON.stringify(body);\n    return { path, raw, headers: sign(raw, body.eventId, path, secret, now) };\n  }\n  function authorize(d, secret, now) {\n    return request(`/api/internal/notifications/${d.notificationId}/authorize`, {\n      eventId: `${d.attemptId}:authorize`, attemptId: d.attemptId,\n      attemptNo: d.attemptNo, lockToken: d.lockToken,\n    }, secret, now);\n  }\n  function classify(provider, response, recipient) {\n    // Wawp has no verified response fixture. Even HTTP 200 is not parsed as success.\n    if (provider === 'wawp') return { outcome: 'unknown', errorCode: 'wawp_unverified_response' };\n    if (response && !response.error && Array.isArray(response.accepted) &&\n        response.accepted.includes(recipient) && Array.isArray(response.rejected) &&\n        response.rejected.length === 0 && typeof response.messageId === 'string' &&\n        /^[\\x21-\\x7e]{1,256}$/.test(response.messageId)) {\n      return { outcome: 'accepted', externalMessageId: response.messageId };\n    }\n    // SMTP 4xx/5xx/timeout and malformed output are conservative UNKNOWN.\n    return { outcome: 'unknown', errorCode: 'smtp_ambiguous_result' };\n  }\n  function result(d, provider, response, secret, now) {\n    return request(`/api/internal/notifications/${d.notificationId}/result`, {\n      eventId: `${d.attemptId}:result`, attemptId: d.attemptId,\n      attemptNo: d.attemptNo, lockToken: d.lockToken, provider,\n      ...classify(provider, response, d.recipient), templateVersion: d.templateVersion,\n    }, secret, now);\n  }\n  return { canonical, sign, verify, dispatch, request, authorize, classify, result, validEmail };\n}\n\nconst p = protocol(require('crypto'));\n// n8n-to-Next HMAC does not authenticate Wawp. No env bypass.\nthrow new Error('WAWP_ORIGIN_GUARD_NOT_CONFIGURED');"
+      },
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Wawp origin webhook": {
+      "main": [
+        [
+          {
+            "node": "Origin guard CLOSED",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "errorWorkflow": "citas-phase3-alerts",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "executionTimeout": 120
+  },
+  "pinData": {},
+  "tags": []
+}

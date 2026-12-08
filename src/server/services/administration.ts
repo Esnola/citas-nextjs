@@ -1,0 +1,164 @@
+import "server-only";
+import { createHmac,timingSafeEqual } from "node:crypto";
+import type { Pool,PoolClient } from "pg";
+import { z } from "zod";
+import { parsePhoneNumberFromString } from "libphonenumber-js/max";
+import { transaction,type Actor } from "./scheduling";
+import * as repo from "../repositories/scheduling";
+import { fail } from "./errors";
+import { utc,timezone,dateInZone,nextDate,dayOfWeek,boundary } from "./time";
+
+const uuid=z.uuid(),channel=z.enum(["email","whatsapp"]);
+const name=z.string().trim().min(1).max(100);
+const phone=z.string().refine(v=>!!parsePhoneNumberFromString(v)?.isValid()).transform(v=>parsePhoneNumberFromString(v)!.number);
+export const patientInput=z.strictObject({name,email:z.email().transform(v=>v.trim().toLowerCase()),phoneE164:phone,timezone,active:z.boolean().default(true)});
+const resourceInput=z.strictObject({name,active:z.boolean().default(false)});
+const rule=z.strictObject({weekday:z.number().int().min(0).max(6),startTime:z.string().regex(/^\d{2}:\d{2}$/),endTime:z.string().regex(/^\d{2}:\d{2}$/),active:z.boolean()}).refine(v=>v.startTime<v.endTime&&v.endTime<="23:59"&&v.startTime<="23:59"&&Number(v.startTime.slice(3))<60&&Number(v.endTime.slice(3))<60);
+export const rulesInput=z.strictObject({resourceId:uuid,rules:z.array(rule).max(100)}).superRefine((v,ctx)=>{
+ for(let i=0;i<v.rules.length;i++)for(let j=i+1;j<v.rules.length;j++){
+  const a=v.rules[i],b=v.rules[j];
+  if(a.active&&b.active&&a.weekday===b.weekday&&a.startTime<b.endTime&&a.endTime>b.startTime)ctx.addIssue({code:"custom",message:"Overlapping rules",path:["rules"]});
+ }
+});
+const contact=z.strictObject({id:uuid.optional(),name,channel,normalizedValue:z.string().nullable(),active:z.boolean()}).superRefine((v,ctx)=>{
+ if(v.active&&!v.normalizedValue)ctx.addIssue({code:"custom",message:"Active contact requires address"});
+ if(v.normalizedValue&&!(v.channel==="email"?z.email().safeParse(v.normalizedValue).success:phone.safeParse(v.normalizedValue).success))ctx.addIssue({code:"custom",message:"Invalid address"});
+});
+export const settingsInput=z.strictObject({
+ clinicName:z.string().trim().max(100),clinicAddress:z.string().max(500),clinicPhone:phone.nullable(),timezone,
+ durationMinutes:z.number().int().min(5).max(480),minNoticeMinutes:z.number().int().min(0).max(525600),
+ maxHorizonDays:z.number().int().min(1).max(365),cancellationWindowHours:z.number().int().min(0).max(720),
+ reminderOffsetsMinutes:z.array(z.number().int().min(120).max(20160)).max(50).transform(v=>[...new Set([...v,120])].sort((a,b)=>a-b)),
+ emailEnabled:z.boolean(),whatsappEnabled:z.boolean(),bookingEnabled:z.boolean(),contacts:z.array(contact).max(100),
+}).superRefine((v,c)=>{const keys=v.contacts.map(x=>`${x.channel}:${x.normalizedValue}`);if(new Set(keys.filter(x=>!x.endsWith(":null"))).size!==keys.filter(x=>!x.endsWith(":null")).length)c.addIssue({code:"custom",message:"Duplicate contacts"});const ids=v.contacts.flatMap(x=>x.id?[x.id]:[]);if(new Set(ids).size!==ids.length)c.addIssue({code:"custom",message:"Duplicate IDs"});});
+const range=z.strictObject({from:utc,to:utc,resourceId:uuid.optional()}).refine(v=>+new Date(v.to)>+new Date(v.from)&&+new Date(v.to)-+new Date(v.from)<=31*86400000);
+export function admin(actor:Actor){if(actor.role!=="admin")fail("FORBIDDEN",403);}
+export function version(header:string|null){if(!header)fail("PRECONDITION_REQUIRED",428);return z.coerce.number().int().positive().parse(header.replace(/^"|"$/g,""));}
+function match(actual:number,expected:number){if(actual!==expected)fail("PRECONDITION_FAILED",412);}
+async function resource(c:PoolClient,id:string){const r=(await c.query("SELECT id,name,active,version FROM resources WHERE id=$1",[uuid.parse(id)])).rows[0];if(!r)fail("NOT_FOUND",404);return r as {id:string;name:string;active:boolean;version:number};}
+async function warnings(c:PoolClient,id?:string){return Number((await c.query("SELECT count(*) FROM appointments WHERE status='confirmed' AND starts_at>clock_timestamp() AND ($1::uuid IS NULL OR resource_id=$1)",[id??null])).rows[0].count);}
+export async function resources(pool:Pool,actor:Actor){admin(actor);return {items:(await pool.query("SELECT id,name,active,version FROM resources ORDER BY created_at,id")).rows};}
+export async function saveResource(pool:Pool,actor:Actor,input:unknown,id?:string,expected?:number){
+ admin(actor);const v=resourceInput.parse(input);
+ return transaction(pool,async c=>{
+  if(id){const old=await resource(c,id);match(old.version,expected!);
+   if(v.active&&!(await c.query("SELECT 1 FROM availability_rules WHERE resource_id=$1 AND active LIMIT 1",[id])).rowCount)fail("RESOURCE_NEEDS_HOURS",422);
+   await c.query("UPDATE resources SET name=$2,active=$3,version=version+1,updated_at=clock_timestamp() WHERE id=$1",[id,v.name,v.active]);
+  }else{id=(await c.query("INSERT INTO resources(name,active) VALUES($1,false) RETURNING id",[v.name])).rows[0].id;}
+  await repo.audit(c,actor.id,"resource.saved",id!,"resource");
+  return {...await resource(c,id!),affectedAppointments:await warnings(c,id)};
+ });
+}
+export async function removeResource(pool:Pool,actor:Actor,id:string,expected:number){admin(actor);return transaction(pool,async c=>{const r=await resource(c,id);match(r.version,expected);if(r.active){await c.query("UPDATE resources SET active=false,version=version+1,updated_at=clock_timestamp() WHERE id=$1",[id]);await repo.audit(c,actor.id,"resource.deactivated",id,"resource");}return {affectedAppointments:await warnings(c,id)};});}
+export async function availability(pool:Pool,actor:Actor,id:string){
+ admin(actor);const c=await pool.connect();try{return {resource:await resource(c,id),rules:(await c.query('SELECT weekday,start_time::text AS "startTime",end_time::text AS "endTime",active FROM availability_rules WHERE resource_id=$1 ORDER BY weekday,start_time',[id])).rows.map(x=>({...x,startTime:x.startTime.slice(0,5),endTime:x.endTime.slice(0,5)}))};}finally{c.release();}
+}
+export async function saveRules(pool:Pool,actor:Actor,input:unknown,expected:number){
+ admin(actor);const v=rulesInput.parse(input);return transaction(pool,async c=>{
+  const r=await resource(c,v.resourceId);match(r.version,expected);
+  await c.query("DELETE FROM availability_rules WHERE resource_id=$1",[v.resourceId]);
+  for(const x of v.rules)await c.query("INSERT INTO availability_rules(resource_id,weekday,start_time,end_time,active) VALUES($1,$2,$3,$4,$5)",[r.id,x.weekday,x.startTime,x.endTime,x.active]);
+  await c.query("UPDATE resources SET version=version+1,updated_at=clock_timestamp() WHERE id=$1",[r.id]);
+  await repo.audit(c,actor.id,"availability.replaced",r.id,"resource");
+  return {version:r.version+1,affectedAppointments:await warnings(c,r.id)};
+ });
+}
+export async function timeOff(pool:Pool,actor:Actor,input:unknown){admin(actor);const v=range.parse(input);return {items:(await pool.query('SELECT id,resource_id AS "resourceId",starts_at AS "startsAt",ends_at AS "endsAt",reason FROM time_off WHERE starts_at<$2 AND ends_at>$1 AND ($3::uuid IS NULL OR resource_id=$3) ORDER BY starts_at,id LIMIT 2001',[v.from,v.to,v.resourceId??null])).rows};}
+export async function removeTimeOff(pool:Pool,actor:Actor,id:string){admin(actor);uuid.parse(id);return transaction(pool,async c=>{await c.query("DELETE FROM time_off WHERE id=$1",[id]);await repo.audit(c,actor.id,"time_off.removed",id,"time_off");});}
+
+function sign(v:string,secret:string){return createHmac("sha256",secret).update(v).digest("base64url");}
+function cursor(raw:string|undefined,filter:string,secret:string){
+ if(!raw)return null;const [v,sig]=raw.split("."),expected=sign(v,secret);
+ if(!sig||sig.length!==expected.length||!timingSafeEqual(Buffer.from(sig),Buffer.from(expected)))fail("VALIDATION_ERROR",422);
+ const out=z.object({filter:z.string(),value:z.string(),id:z.string()}).parse(JSON.parse(Buffer.from(v,"base64url").toString()));if(out.filter!==filter)fail("VALIDATION_ERROR",422);return out;
+}
+function page<T>(rows:T[],limit:number,filter:string,secret:string,key:(r:T)=>{value:string;id:string}){
+ const items=rows.slice(0,limit),end=items.at(-1);let nextCursor:string|null=null;
+ if(rows.length>limit&&end){const value=Buffer.from(JSON.stringify({filter,...key(end)})).toString("base64url");nextCursor=value+"."+sign(value,secret);}
+ return {items,nextCursor};
+}
+const paging={q:z.string().max(100).default(""),limit:z.coerce.number().int().min(1).max(100).default(25),cursor:z.string().max(2000).optional()};
+export async function patients(pool:Pool,actor:Actor,input:unknown,secret:string){
+ admin(actor);const v=z.strictObject(paging).parse(input),filter=JSON.stringify({q:v.q,scope:"patients"}),last=cursor(v.cursor,filter,secret);
+ const rows=(await pool.query('SELECT id,name,email,phone_e164 AS "phoneE164",timezone,active,profile_version AS version FROM users WHERE role=\'patient\' AND (name ILIKE $1 OR email ILIKE $1 OR phone_e164 ILIKE $1) AND id>$2 ORDER BY id LIMIT $3',["%"+v.q+"%",last?z.coerce.number().int().positive().parse(last.id):0,v.limit+1])).rows;
+ return page(rows,v.limit,filter,secret,r=>({value:String(r.id),id:String(r.id)}));
+}
+export async function patientDetail(pool:Pool,actor:Actor,id:number,input:unknown,secret:string){
+ admin(actor);z.number().int().positive().parse(id);const v=z.strictObject({limit:paging.limit,cursor:paging.cursor}).parse(input);
+ const c=await pool.connect();try{
+  const profile=(await c.query('SELECT id,name,email,phone_e164 AS "phoneE164",timezone,active,profile_version AS version FROM users WHERE id=$1 AND role=\'patient\'',[id])).rows[0];if(!profile)fail("NOT_FOUND",404);
+  const filter=JSON.stringify({id,scope:"history"}),last=cursor(v.cursor,filter,secret);
+  const rows=(await c.query('SELECT id,starts_at AS "startsAt",ends_at AS "endsAt",status,version FROM appointments WHERE patient_id=$1 AND ($2::timestamptz IS NULL OR (starts_at,id)>($2,$3::uuid)) ORDER BY starts_at,id LIMIT $4',[id,last?.value??null,last?.id??null,v.limit+1])).rows;
+  await repo.audit(c,actor.id,"patient.viewed",String(id),"patient");return {profile,...page(rows,v.limit,filter,secret,r=>({value:r.startsAt.toISOString(),id:r.id}))};
+ }finally{c.release();}
+}
+export async function savePatient(pool:Pool,actor:Actor,input:unknown,id?:number,expected?:number){
+ admin(actor);const v=patientInput.parse(input);return transaction(pool,async c=>{
+  if(id){const old=(await c.query("SELECT role,profile_version FROM users WHERE id=$1",[id])).rows[0];if(!old||old.role!=="patient")fail("NOT_FOUND",404);match(old.profile_version,expected!);
+   // Email changes require verified Auth flow; do not retarget another identity.
+   const oldEmail=(await c.query("SELECT email FROM users WHERE id=$1",[id])).rows[0].email;if(oldEmail!==v.email)fail("EMAIL_CHANGE_REQUIRES_VERIFICATION",422);
+   await c.query("UPDATE users SET name=$2,phone_e164=$3,timezone=$4,active=$5,profile_version=profile_version+1 WHERE id=$1",[id,v.name,v.phoneE164,v.timezone,v.active]);
+   if(!v.active)await c.query('DELETE FROM sessions WHERE "userId"=$1',[id]);
+  }else{
+   const existing=(await c.query("SELECT id FROM users WHERE email=$1",[v.email])).rows[0];
+   if(existing)return {id:existing.id,reused:true};
+   id=(await c.query("INSERT INTO users(name,email,phone_e164,timezone,active) VALUES($1,$2,$3,$4,$5) RETURNING id",[v.name,v.email,v.phoneE164,v.timezone,v.active])).rows[0].id;
+  }
+  await repo.audit(c,actor.id,"patient.saved",String(id),"patient");return {id,reused:false};
+ });
+}
+export async function getSettings(pool:Pool,actor:Actor){
+ admin(actor);const c=await pool.connect();try{
+  const s=await repo.settings(c);return {version:s.version,clinicName:s.clinic_name,clinicAddress:s.clinic_address,clinicPhone:s.clinic_phone,timezone:s.timezone,durationMinutes:s.appointment_duration_minutes,minNoticeMinutes:s.min_notice_minutes,maxHorizonDays:s.max_horizon_days,cancellationWindowHours:s.cancellation_window_hours,reminderOffsetsMinutes:s.reminder_offsets_minutes,emailEnabled:s.email_enabled,whatsappEnabled:s.whatsapp_enabled,bookingEnabled:s.booking_enabled,contacts:(await c.query('SELECT id,name,channel,normalized_value AS "normalizedValue",active FROM clinic_contacts ORDER BY id')).rows};
+ }finally{c.release();}
+}
+export async function saveSettings(pool:Pool,actor:Actor,input:unknown,expected:number){
+ admin(actor);const v=settingsInput.parse(input);return transaction(pool,async c=>{
+  const s=await repo.settings(c);match(s.version,expected);
+  if(s.timezone!==v.timezone&&await warnings(c))fail("TIMEZONE_CHANGE_REQUIRES_REVIEW");
+  const existing=(await c.query("SELECT id FROM clinic_contacts")).rows.map(x=>String(x.id));
+  if(v.contacts.some(x=>x.id&&!existing.includes(x.id)))fail("NOT_FOUND",404);
+  await c.query("UPDATE clinic_contacts SET active=false,version=version+1,updated_at=clock_timestamp()");
+  for(const x of v.contacts){
+   const value=x.normalizedValue?(x.channel==="email"?x.normalizedValue.trim().toLowerCase():phone.parse(x.normalizedValue)):null;
+   if(x.id)await c.query("UPDATE clinic_contacts SET name=$2,channel=$3,normalized_value=$4,active=$5 WHERE id=$1",[x.id,x.name,x.channel,value,x.active]);
+   else await c.query("INSERT INTO clinic_contacts(name,channel,normalized_value,active) VALUES($1,$2,$3,$4)",[x.name,x.channel,value,x.active]);
+  }
+  await c.query(`UPDATE app_settings SET clinic_name=$1,clinic_address=$2,clinic_phone=$3,timezone=$4,appointment_duration_minutes=$5,min_notice_minutes=$6,max_horizon_days=$7,cancellation_window_hours=$8,reminder_offsets_minutes=$9,email_enabled=$10,whatsapp_enabled=$11,booking_enabled=$12,version=version+1,updated_at=clock_timestamp() WHERE id=1`,[v.clinicName,v.clinicAddress,v.clinicPhone,v.timezone,v.durationMinutes,v.minNoticeMinutes,v.maxHorizonDays,v.cancellationWindowHours,v.reminderOffsetsMinutes,v.emailEnabled,v.whatsappEnabled,v.bookingEnabled]);
+  await repo.audit(c,actor.id,"settings.saved","1","app_settings");
+  return {version:s.version+1,reminderOffsetsMinutes:v.reminderOffsetsMinutes,affectedAppointments:await warnings(c),warnings:(!v.emailEnabled&&!v.whatsappEnabled)?["CHANNELS_PAUSED_NO_NOTIFICATIONS"]:[]};
+ });
+}
+const adminColumns=`a.id,a.patient_id AS "patientId",a.resource_id AS "resourceId",r.name AS "resourceName",u.name AS "patientName",u.email,u.phone_e164 AS "phoneE164",a.starts_at AS "startsAt",a.ends_at AS "endsAt",a.status,a.version,a.patient_notes AS "patientNotes",a.admin_notes AS "adminNotes"`;
+export async function appointments(pool:Pool,actor:Actor,input:unknown,secret:string){
+ admin(actor);const v=z.strictObject({...paging,from:utc,to:utc,status:z.enum(["confirmed","cancelled","completed","no_show"]).optional(),resourceId:uuid.optional()}).refine(v=>+new Date(v.to)>+new Date(v.from)&&+new Date(v.to)-+new Date(v.from)<=31*86400000).parse(input);
+ const filter=JSON.stringify({...v,cursor:undefined,limit:undefined}),last=cursor(v.cursor,filter,secret);
+ const rows=(await pool.query(`SELECT ${adminColumns} FROM appointments a JOIN users u ON u.id=a.patient_id JOIN resources r ON r.id=a.resource_id WHERE a.starts_at<$2 AND a.ends_at>$1 AND ($3::uuid IS NULL OR a.resource_id=$3) AND ($4::text IS NULL OR a.status=$4) AND (u.name ILIKE $5 OR u.email ILIKE $5 OR u.phone_e164 ILIKE $5) AND ($6::timestamptz IS NULL OR (a.starts_at,a.id)>($6,$7::uuid)) ORDER BY a.starts_at,a.id LIMIT $8`,[v.from,v.to,v.resourceId??null,v.status??null,"%"+v.q+"%",last?.value??null,last?.id??null,v.limit+1])).rows;
+ return page(rows,v.limit,filter,secret,r=>({value:r.startsAt.toISOString(),id:r.id}));
+}
+export async function agenda(pool:Pool,actor:Actor,input:unknown){
+ admin(actor);const v=range.parse(input),c=await pool.connect();try{
+  await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  const s=await repo.settings(c);
+  const appointments=(await c.query(`SELECT ${adminColumns} FROM appointments a JOIN users u ON u.id=a.patient_id JOIN resources r ON r.id=a.resource_id WHERE a.starts_at<$2 AND a.ends_at>$1 AND ($3::uuid IS NULL OR a.resource_id=$3) ORDER BY a.starts_at,a.id LIMIT 2001`,[v.from,v.to,v.resourceId??null])).rows;
+  const blocks=(await c.query('SELECT id,resource_id AS "resourceId",starts_at AS "startsAt",ends_at AS "endsAt",reason FROM time_off WHERE starts_at<$2 AND ends_at>$1 AND ($3::uuid IS NULL OR resource_id=$3) ORDER BY starts_at,id LIMIT 2001',[v.from,v.to,v.resourceId??null])).rows;
+  const rules=await repo.rules(c),hours:{resourceId:string;startsAt:string;endsAt:string}[]=[];
+  for(let d=dateInZone(new Date(v.from),s.timezone);d<=dateInZone(new Date(v.to),s.timezone);d=nextDate(d)){
+   for(const r of rules.filter(r=>r.weekday===dayOfWeek(d)&&(!v.resourceId||r.resource_id===v.resourceId))){
+    const start=boundary(d,r.start_time,s.timezone),end=boundary(d,r.end_time,s.timezone,true);
+    if(start<new Date(v.to)&&end>new Date(v.from))hours.push({resourceId:r.resource_id,startsAt:start.toISOString(),endsAt:end.toISOString()});
+   }
+  }
+  await c.query("COMMIT");return {timezone:s.timezone,appointments:appointments.slice(0,2000),blocks:blocks.slice(0,2000),hours,truncated:appointments.length>2000||blocks.length>2000};
+ }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+}
+export async function updateAppointment(pool:Pool,actor:Actor,id:string,input:unknown,expected:number){
+ admin(actor);uuid.parse(id);const v=z.strictObject({adminNotes:z.string().max(4000).optional(),status:z.enum(["completed","no_show"]).optional()}).refine(v=>Object.keys(v).length>0).parse(input);
+ return transaction(pool,async c=>{
+  const a=await repo.appointment(c,id);if(!a)fail("NOT_FOUND",404);match(a.version,expected);const now=await repo.clock(c);
+  if(v.status&&(a.status!=="confirmed"||a.starts_at>now))fail("APPOINTMENT_STATE_CONFLICT");
+  await c.query("UPDATE appointments SET admin_notes=COALESCE($2,admin_notes),status=COALESCE($3,status),version=version+1,updated_at=clock_timestamp() WHERE id=$1",[id,v.adminNotes??null,v.status??null]);
+  if(v.status)await repo.event(c,id,v.status,actor.id);
+  await repo.audit(c,actor.id,"appointment.updated",id);return {id,version:a.version+1};
+ });
+}

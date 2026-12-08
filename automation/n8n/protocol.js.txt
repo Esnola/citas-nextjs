@@ -1,0 +1,113 @@
+// Pure shared implementation embedded verbatim into n8n Code nodes by build.mjs.
+function protocol(crypto) {
+  const fail = (code) => { throw new Error(code); };
+  const id = (s) => typeof s === 'string' && /^[A-Za-z0-9:_-]{1,160}$/.test(s);
+  // A single plain mailbox, never a Nodemailer address list or display-name syntax.
+  const validEmail = (s) => typeof s === 'string' && s.length <= 254 &&
+    /^[A-Za-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$/.test(s);
+  const canonical = (timestamp, eventId, method, path, raw) => {
+    if (!/^\d{10}$/.test(String(timestamp)) || !id(eventId) ||
+        method !== 'POST' || !/^\/[A-Za-z0-9/_-]+$/.test(path)) fail('INVALID_SIGNATURE_INPUT');
+    return ['v1', timestamp, eventId, method, path,
+      crypto.createHash('sha256').update(raw).digest('hex')].join('\n');
+  };
+  function sign(raw, eventId, path, secret, now = Date.now()) {
+    if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32) fail('HMAC_NOT_CONFIGURED');
+    const timestamp = String(Math.floor(now / 1000));
+    return {
+      'X-Citas-Key-Id': 'primary', 'X-Citas-Timestamp': timestamp,
+      'X-Citas-Event-Id': eventId,
+      'X-Citas-Signature': 'sha256=' + crypto.createHmac('sha256', secret)
+        .update(canonical(timestamp, eventId, 'POST', path, raw)).digest('hex'),
+    };
+  }
+  function verify(raw, headers, path, secret, now = Date.now()) {
+    if (!Buffer.isBuffer(raw) || raw.length > 32768) fail('INVALID_RAW_BODY');
+    const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+    const ts = h['x-citas-timestamp'], eventId = h['x-citas-event-id'];
+    if (h['x-citas-key-id'] !== 'primary' || !/^\d{10}$/.test(ts) ||
+        Math.abs(now / 1000 - Number(ts)) > 300) fail('STALE_OR_INVALID_HEADERS');
+    const expected = sign(raw, eventId, path, secret, Number(ts) * 1000)['X-Citas-Signature'];
+    const given = h['x-citas-signature'];
+    if (typeof given !== 'string' || !/^sha256=[a-f0-9]{64}$/.test(given) ||
+        !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(given))) fail('INVALID_HMAC');
+    let body;
+    try { body = JSON.parse(raw.toString('utf8')); } catch { fail('INVALID_JSON'); }
+    if (!body || body.eventId !== eventId) fail('EVENT_ID_MISMATCH');
+    return body;
+  }
+  function dispatch(body, now = Date.now()) {
+    for (const key of ['eventId', 'notificationId', 'attemptId', 'lockToken']) {
+      if (!id(body[key])) fail('INVALID_DISPATCH');
+    }
+    if (typeof body.dedupeKey !== 'string' || body.dedupeKey.length > 500 ||
+        !id(body.kind)) fail('INVALID_DISPATCH');
+    if (!Number.isSafeInteger(body.attemptNo) || body.attemptNo < 1 ||
+        !Number.isFinite(Date.parse(body.expiresAt)) || Date.parse(body.expiresAt) <= now) fail('EXPIRED_OR_INVALID_ATTEMPT');
+    if (!['email', 'whatsapp'].includes(body.channel)) fail('UNSUPPORTED_CHANNEL');
+    if (typeof body.recipient !== 'string' ||
+        !(body.channel === 'email' ? validEmail(body.recipient) : /^\+[1-9]\d{7,14}$/.test(body.recipient))) fail('INVALID_RECIPIENT');
+    // Only these variables can reach templates; never render arbitrary clinical payload.
+    const v = body.variables;
+    const allowed = ['appointmentId', 'patientName', 'clinicName', 'clinicAddress', 'dateLabel', 'timeLabel', 'timezone', 'manageUrl', 'eventKind', 'eventAction', 'count'];
+    if (!v || typeof v !== 'object' || Array.isArray(v) ||
+        Object.keys(v).some(k => !allowed.includes(k)) ||
+        Object.entries(v).some(([k, x]) => k === 'count'
+          ? !Number.isSafeInteger(x) || x < 0 || body.kind !== 'daily_digest'
+          : typeof x !== 'string' || x.length > 500 || /[\r\n\u0000]/.test(x))) fail('INVALID_TEMPLATE_VARIABLES');
+    const templates = {
+      confirmation: ['Cita confirmada', 'Su cita está confirmada.'],
+      reminder: ['Recordatorio de cita', 'Le recordamos su cita.'],
+      cancellation: ['Cita cancelada', 'Su cita ha sido cancelada.'],
+      reschedule: ['Cita reprogramada', 'Su cita ha sido reprogramada.'],
+      clinic_notice: ['Aviso de agenda', 'Se ha actualizado la agenda de la clínica.'],
+      daily_digest: ['Resumen diario', 'Resumen de agenda.'],
+      system_alert: ['Alerta del sistema', 'Incidencia operativa.'],
+    };
+    if (!Object.hasOwn(templates, body.template)) fail('UNKNOWN_TEMPLATE');
+    if (body.template !== body.kind || v.eventKind !== body.kind ||
+        !v.clinicName || !v.clinicAddress || !v.timezone) fail('INVALID_TEMPLATE_VARIABLES');
+    if (v.eventAction !== undefined && !['created', 'cancelled', 'rescheduled'].includes(v.eventAction)) fail('INVALID_EVENT_ACTION');
+    if (body.kind === 'clinic_notice') {
+      const notice = { created: 'Nueva cita en la agenda.', cancelled: 'Una cita ha sido cancelada.', rescheduled: 'Una cita ha sido reprogramada.' };
+      if (!Object.hasOwn(notice, v.eventAction)) fail('INVALID_EVENT_ACTION');
+      templates.clinic_notice[1] = notice[v.eventAction];
+    }
+    if (v.manageUrl && !/^https:\/\/[^\s<>]+$/.test(v.manageUrl)) fail('INVALID_MANAGEMENT_URL');
+    const [subject, intro] = templates[body.template];
+    const message = [intro, v.clinicName, v.clinicAddress, v.dateLabel, v.timeLabel, v.timezone,
+      v.manageUrl, v.count === undefined ? undefined : `Citas: ${v.count}`].filter(Boolean).join(' ');
+    if (message.length > 1000) fail('TEMPLATE_TOO_LONG');
+    return { ...body, subject, message, templateVersion: 'phase3-v1' };
+  }
+  function request(path, body, secret, now = Date.now()) {
+    const raw = JSON.stringify(body);
+    return { path, raw, headers: sign(raw, body.eventId, path, secret, now) };
+  }
+  function authorize(d, secret, now) {
+    return request(`/api/internal/notifications/${d.notificationId}/authorize`, {
+      eventId: `${d.attemptId}:authorize`, attemptId: d.attemptId,
+      attemptNo: d.attemptNo, lockToken: d.lockToken,
+    }, secret, now);
+  }
+  function classify(provider, response, recipient) {
+    // Wawp has no verified response fixture. Even HTTP 200 is not parsed as success.
+    if (provider === 'wawp') return { outcome: 'unknown', errorCode: 'wawp_unverified_response' };
+    if (response && !response.error && Array.isArray(response.accepted) &&
+        response.accepted.includes(recipient) && Array.isArray(response.rejected) &&
+        response.rejected.length === 0 && typeof response.messageId === 'string' &&
+        /^[\x21-\x7e]{1,256}$/.test(response.messageId)) {
+      return { outcome: 'accepted', externalMessageId: response.messageId };
+    }
+    // SMTP 4xx/5xx/timeout and malformed output are conservative UNKNOWN.
+    return { outcome: 'unknown', errorCode: 'smtp_ambiguous_result' };
+  }
+  function result(d, provider, response, secret, now) {
+    return request(`/api/internal/notifications/${d.notificationId}/result`, {
+      eventId: `${d.attemptId}:result`, attemptId: d.attemptId,
+      attemptNo: d.attemptNo, lockToken: d.lockToken, provider,
+      ...classify(provider, response, d.recipient), templateVersion: d.templateVersion,
+    }, secret, now);
+  }
+  return { canonical, sign, verify, dispatch, request, authorize, classify, result, validEmail };
+}

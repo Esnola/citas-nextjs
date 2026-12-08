@@ -1,0 +1,39 @@
+import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
+import { z } from "zod";
+import type { Appointment,Settings } from "../repositories/scheduling";
+import { addMinutes } from "./time";
+export function canonicalOffsets(values:number[]){return [...new Set([120,...values])].sort((a,b)=>a-b);}
+export async function invalidate(c:PoolClient,id:string){
+ // Row ordering is deterministic after appointment locks, shared with authorize.
+ await c.query("SELECT id FROM notifications WHERE appointment_id=$1 ORDER BY id FOR UPDATE",[id]);
+ await c.query(`UPDATE notifications SET status=CASE WHEN status IN ('sending','unknown') THEN status ELSE 'cancelled' END,
+ cancel_requested_at=clock_timestamp(),terminal_at=CASE WHEN status IN ('sending','unknown') THEN terminal_at ELSE clock_timestamp() END,
+ terminal_reason='appointment_changed',updated_at=clock_timestamp()
+ WHERE appointment_id=$1 AND status IN ('pending','failed','sending','unknown')`,[id]);
+}
+export async function enqueue(c:PoolClient,a:Appointment,s:Settings,eventId:string,now:Date,kind:"confirmation"|"cancellation"|"reschedule"){
+ const payload={appointmentId:a.id,startsAt:a.starts_at.toISOString(),endsAt:a.ends_at.toISOString(),clinicTimezone:s.timezone,patientTimezone:a.patient_timezone};
+ const jobs:{channel:string;recipient:string;patientId:number|null;contactId:string|null;kind:string;offset:number|null;at:Date}[]=[];
+ for(const channel of a.booking_channels){
+  jobs.push({channel,recipient:channel==="email"?a.email_snapshot:a.phone_snapshot,patientId:a.patient_id,contactId:null,kind,offset:null,at:now});
+  if(kind!=="cancellation") for(const offset of canonicalOffsets(s.reminder_offsets_minutes)){
+   const at=addMinutes(a.starts_at,-offset);
+   if(at>=now) jobs.push({channel,recipient:channel==="email"?a.email_snapshot:a.phone_snapshot,patientId:a.patient_id,contactId:null,kind:"reminder",offset,at});
+  }
+ }
+ const contacts=z.array(z.object({id:z.uuid(),channel:z.enum(["email","whatsapp"]),normalized_value:z.string()})).parse((await c.query("SELECT id,channel,normalized_value FROM clinic_contacts WHERE active AND normalized_value IS NOT NULL")).rows);
+ for(const contact of contacts) if(s[contact.channel==="email"?"email_enabled":"whatsapp_enabled"]) jobs.push({channel:contact.channel,recipient:contact.normalized_value,patientId:null,contactId:contact.id,kind:"clinic_notice",offset:null,at:now});
+ for(const job of jobs){
+  const hash=createHash("sha256").update(job.recipient).digest("hex");
+  const key=`appointment:${a.id}:event:${eventId}:${job.kind}:${job.channel}:${hash}:${job.offset??"now"}`;
+  await c.query(`INSERT INTO notifications(appointment_id,event_id,kind,channel,recipient,patient_id,clinic_contact_id,template,payload,scheduled_for,dedupe_key)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$3,$8,$9,$10) ON CONFLICT(dedupe_key) DO NOTHING`,
+   [a.id,eventId,job.kind,job.channel,job.recipient,job.patientId,job.contactId,{...payload,...(job.offset===null?{}:{offsetMinutes:job.offset})},job.at,key]);
+ }
+ if(kind!=="cancellation" && addMinutes(a.starts_at,-120)<now) await c.query("UPDATE appointments SET notification_exception_reason='two_hour_reminder_unavailable' WHERE id=$1",[a.id]);
+}
+export async function summaries(c:PoolClient,id:string,actor:number){
+ const rows=z.array(z.object({id:z.uuid(),channel:z.string(),kind:z.string(),scheduled_for:z.date(),status:z.string()})).parse((await c.query("SELECT id,channel,kind,scheduled_for,status FROM notifications WHERE appointment_id=$1 AND patient_id=$2 ORDER BY scheduled_for,id",[id,actor])).rows);
+ return rows.map(n=>({id:n.id,channel:n.channel,kind:n.kind,scheduledFor:n.scheduled_for.toISOString(),status:n.status}));
+}

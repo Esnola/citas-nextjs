@@ -1,0 +1,1 @@
+export default function Page(){return <section><h1 className="text-3xl font-semibold">Revisa tu correo</h1><p className="mt-4 text-muted">Si la solicitud es válida, recibirás un enlace de un solo uso. Caduca a las 24 horas.</p></section>;}

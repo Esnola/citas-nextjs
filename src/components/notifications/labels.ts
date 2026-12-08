@@ -1,0 +1,19 @@
+export const statusLabels: Record<string, string> = {
+  pending: "Pendiente", sending: "En proceso", accepted: "Aceptada por proveedor",
+  failed: "Fallida", unknown: "Resultado desconocido", cancelled: "Cancelada", skipped: "Omitida",
+};
+export const kindLabels: Record<string, string> = {
+  confirmation: "Confirmación", reminder: "Recordatorio", cancellation: "Cancelación",
+  reschedule: "Reprogramación", clinic_notice: "Aviso de clínica", daily_digest: "Resumen diario", system_alert: "Alerta del sistema",
+};
+export const deliveryLabels: Record<string, string> = {
+  untracked: "Sin seguimiento", pending: "Pendiente de confirmación", delivered: "Entrega confirmada",
+  read: "Lectura confirmada", bounced: "Rebotada", failed: "Entrega fallida", unknown: "Entrega desconocida",
+};
+export const reasonLabels: Record<string, string> = {
+  operator_review: "Revisión del operador", provider_recovered: "Proveedor recuperado", contact_corrected: "Contacto corregido",
+};
+export function dateLabel(value: string | null) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("es-ES", {dateStyle: "short", timeStyle: "medium", timeZone: "UTC"}).format(new Date(value)) + " UTC";
+}

@@ -1,0 +1,243 @@
+import "server-only";
+import { createHmac,randomUUID } from "node:crypto";
+import type { Pool,PoolClient } from "pg";
+import { z } from "zod";
+import { formatInTimeZone } from "./notification-time";
+import { sign } from "../integrations/hmac";
+import { fail } from "./errors";
+import { backoff,classify,correlation,resultInput,variablesSchema } from "./notification-policy";
+
+const notification=z.object({
+ id:z.uuid(),appointment_id:z.uuid().nullable(),event_id:z.string().nullable(),kind:z.string(),channel:z.enum(["email","whatsapp"]),recipient:z.string(),
+ patient_id:z.number().nullable(),clinic_contact_id:z.uuid().nullable(),template:z.string(),payload:z.unknown(),
+ status:z.string(),claims_count:z.number(),attempts:z.number(),max_attempts:z.number(),dedupe_key:z.string(),
+ current_attempt_id:z.uuid().nullable(),lock_token:z.uuid().nullable(),lease_expires_at:z.date().nullable(),
+ cancel_requested_at:z.date().nullable(),accepted_at:z.date().nullable(),terminal_at:z.date().nullable(),
+});
+const attempt=z.object({
+ id:z.uuid(),notification_id:z.uuid(),attempt_no:z.number(),provider_attempt_no:z.number().nullable(),
+ lock_token:z.uuid(),authorized_at:z.date().nullable(),finished_at:z.date().nullable(),outcome:z.string(),
+});
+export type Notification=z.infer<typeof notification>;
+export type TransportConfig={enabled:boolean;webhookUrl:string;webhookSecret:string;recipientSecret:string;appUrl:string};
+export async function transact<T>(pool:Pool,fn:(c:PoolClient)=>Promise<T>){
+ const c=await pool.connect();
+ try{await c.query("BEGIN");const value=await fn(c);await c.query("COMMIT");return value;}
+ catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+}
+async function event(c:PoolClient,id:string,type:string,data:Record<string,unknown>={},eventId?:string,hash?:string){
+ await c.query("INSERT INTO notification_attempt_events(attempt_id,type,data,callback_event_id,body_hash) VALUES($1,$2,$3,$4,$5)",[id,type,data,eventId??null,hash??null]);
+}
+async function inbox(c:PoolClient,source:string,eventId:string,hash:string,type:string,fn:()=>Promise<Record<string,unknown>>){
+ await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[source+":"+eventId]);
+ const previous=z.object({body_hash:z.string(),result:z.record(z.string(),z.unknown())}).optional().parse((await c.query("SELECT body_hash,result FROM integration_inbox WHERE source=$1 AND event_id=$2",[source,eventId])).rows[0]);
+ if(previous){if(previous.body_hash!==hash)fail("EVENT_ID_CONFLICT",409);return type==="authorize"?{decision:"skip",reason:"already_processed"}:previous.result;}
+ const value=await fn();
+ await c.query("INSERT INTO integration_inbox(source,event_id,body_hash,type,result,http_status) VALUES($1,$2,$3,$4,$5,200)",[source,eventId,hash,type,value]);
+ return value;
+}
+async function lock(c:PoolClient,id:string,v:z.infer<typeof correlation>){
+ const n=notification.optional().parse((await c.query("SELECT * FROM notifications WHERE id=$1 FOR UPDATE",[id])).rows[0]);
+ if(!n)fail("NOT_FOUND",404);
+ const a=attempt.optional().parse((await c.query("SELECT * FROM notification_attempts WHERE id=$1 AND notification_id=$2 FOR UPDATE",[v.attemptId,id])).rows[0]);
+ if(!a||a.attempt_no!==v.attemptNo||a.lock_token!==v.lockToken)fail("STALE_ATTEMPT",409);
+ return {n,a};
+}
+async function eligible(c:PoolClient,n:Notification){
+ const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
+ if(!settings[n.channel==="email"?"email_enabled":"whatsapp_enabled"])return "channel_disabled";
+ if(n.cancel_requested_at)return "appointment_changed";
+ if(n.patient_id){
+  const p=z.object({enabled:z.boolean(),opted_out_at:z.date().nullable()}).optional().parse((await c.query("SELECT enabled,opted_out_at FROM patient_contact_preferences WHERE user_id=$1 AND channel=$2",[n.patient_id,n.channel])).rows[0]);
+  if(!p?.enabled||p.opted_out_at)return "consent_withdrawn";
+  const u=z.object({email:z.string(),phone_e164:z.string().nullable()}).parse((await c.query("SELECT email,phone_e164 FROM users WHERE id=$1",[n.patient_id])).rows[0]);
+  if((n.channel==="email"?u.email:u.phone_e164)!==n.recipient)return "contact_changed";
+ }
+ if(n.clinic_contact_id){
+  const contact=z.object({active:z.boolean(),normalized_value:z.string().nullable()}).optional().parse((await c.query("SELECT active,normalized_value FROM clinic_contacts WHERE id=$1",[n.clinic_contact_id])).rows[0]);
+  if(!contact?.active||contact.normalized_value!==n.recipient)return "contact_disabled";
+ }
+ if(n.appointment_id&&["confirmation","reminder","reschedule"].includes(n.kind)){
+  const a=z.object({status:z.string(),expired:z.boolean()}).parse((await c.query("SELECT status,starts_at<=clock_timestamp() AS expired FROM appointments WHERE id=$1",[n.appointment_id])).rows[0]);
+  if(a.status!=="confirmed")return "appointment_changed";
+  if(a.expired)return "expired";
+ }
+ if(["cancellation","clinic_notice","daily_digest","system_alert"].includes(n.kind)&&(await c.query("SELECT 1 FROM notifications WHERE id=$1 AND scheduled_for<clock_timestamp()-interval '1 day'",[n.id])).rowCount)return "expired";
+ return null;
+}
+export async function claim(pool:Pool,enabled=true){
+ if(!enabled)return [];
+ return transact(pool,async c=>{
+  const rows=z.array(notification).parse((await c.query(`SELECT n.* FROM notifications n CROSS JOIN app_settings s
+   WHERE s.id=1 AND n.status IN ('pending','failed') AND n.terminal_at IS NULL AND n.cancel_requested_at IS NULL
+   AND n.attempts<n.max_attempts AND n.scheduled_for<=clock_timestamp() AND (n.next_attempt_at IS NULL OR n.next_attempt_at<=clock_timestamp())
+   AND CASE WHEN n.channel='email' THEN s.email_enabled ELSE s.whatsapp_enabled END
+   ORDER BY n.scheduled_for,n.id LIMIT 25 FOR UPDATE OF n SKIP LOCKED`)).rows);
+  const claims=[];
+  for(const n of rows){
+   const id=randomUUID(),token=randomUUID(),number=n.claims_count+1;
+   await c.query("INSERT INTO notification_attempts(id,notification_id,attempt_no,lock_token,outcome) VALUES($1,$2,$3,$4,'claimed')",[id,n.id,number,token]);
+   const updated=notification.parse((await c.query(`UPDATE notifications SET status='sending',claims_count=$2,current_attempt_id=$3,lock_token=$4,
+    lease_expires_at=clock_timestamp()+interval '60 seconds',updated_at=clock_timestamp() WHERE id=$1 RETURNING *`,[n.id,number,id,token])).rows[0]);
+   await event(c,id,"claimed");claims.push(updated);
+  }
+  return claims;
+ });
+}
+async function closeWithoutSend(c:PoolClient,n:Notification,reason:string){
+ await c.query("UPDATE notifications SET status='skipped',terminal_at=clock_timestamp(),terminal_reason=$2,lease_expires_at=NULL WHERE id=$1",[n.id,reason]);
+ await c.query("UPDATE notification_attempts SET outcome='skipped',finished_at=clock_timestamp(),error_code=$2 WHERE id=$1",[n.current_attempt_id,reason]);
+ await event(c,n.current_attempt_id!,"skipped",{reason});
+}
+export async function authorize(pool:Pool,id:string,input:unknown,hash:string,config:Pick<TransportConfig,"enabled"|"recipientSecret">){
+ const v=correlation.parse(input);
+ return transact(pool,async c=>{
+  // Same order as cancellation/rescheduling: agenda mutex before notification row.
+  await c.query("SELECT pg_advisory_xact_lock(731042,1)");
+  return inbox(c,"n8n",v.eventId,hash,"authorize",async()=>{
+   const {n,a}=await lock(c,id,v);
+   if(!config.enabled)fail("TRANSPORT_DISABLED",503);
+   if(a.authorized_at||a.outcome!=="claimed"||n.current_attempt_id!==a.id||n.status!=="sending")return {decision:"skip",reason:"already_authorized_or_stale"};
+   if(!n.lease_expires_at||(await c.query("SELECT $1::timestamptz<=clock_timestamp() AS expired",[n.lease_expires_at])).rows[0].expired)return {decision:"skip",reason:"lease_expired"};
+   const reason=await eligible(c,n);
+   if(reason){await closeWithoutSend(c,n,reason);return {decision:"skip",reason};}
+   if(n.attempts>=n.max_attempts){await closeWithoutSend(c,n,"budget_exhausted");return {decision:"skip",reason:"budget_exhausted"};}
+   const key=createHmac("sha256",config.recipientSecret).update(n.channel+":"+n.recipient).digest("hex");
+   await c.query("INSERT INTO recipient_dispatch_state(channel,recipient_key) VALUES($1,$2) ON CONFLICT DO NOTHING",[n.channel,key]);
+   const recipient=z.object({active_attempt_id:z.uuid().nullable(),ready:z.boolean()}).parse((await c.query("SELECT active_attempt_id,next_allowed_at<=clock_timestamp() AS ready FROM recipient_dispatch_state WHERE channel=$1 AND recipient_key=$2 FOR UPDATE",[n.channel,key])).rows[0]);
+   if(recipient.active_attempt_id||!recipient.ready){
+    await c.query("UPDATE notifications SET status='pending',lease_expires_at=NULL,next_attempt_at=clock_timestamp()+interval '1 second' WHERE id=$1",[id]);
+    await c.query("UPDATE notification_attempts SET outcome='skipped',error_code='recipient_busy',finished_at=clock_timestamp() WHERE id=$1",[a.id]);
+    await event(c,a.id,"waiting_for_recipient");return {decision:"wait",reason:"recipient_busy"};
+   }
+   await c.query("UPDATE notification_attempts SET outcome='authorized',authorized_at=clock_timestamp(),provider_attempt_no=$2 WHERE id=$1",[a.id,n.attempts+1]);
+   await c.query("UPDATE notifications SET attempts=attempts+1,lease_expires_at=clock_timestamp()+interval '60 seconds' WHERE id=$1",[id]);
+   await c.query("UPDATE recipient_dispatch_state SET active_attempt_id=$3,lease_expires_at=clock_timestamp()+interval '60 seconds',next_allowed_at=clock_timestamp()+interval '1 second' WHERE channel=$1 AND recipient_key=$2",[n.channel,key,a.id]);
+   await event(c,a.id,"authorized");return {decision:"send",permitId:a.id};
+  });
+ });
+}
+async function releaseRecipient(c:PoolClient,attemptId:string){
+ await c.query("UPDATE recipient_dispatch_state SET active_attempt_id=NULL,lease_expires_at=NULL,next_allowed_at=greatest(next_allowed_at,clock_timestamp()+interval '1 second') WHERE active_attempt_id=$1",[attemptId]);
+}
+async function incident(c:PoolClient,n:Notification,code:string){
+ // Durable admin alert, without recursively dispatching alerts about failed alerts.
+ await c.query("INSERT INTO audit_events(system_actor,action,entity,entity_id,changes) VALUES('notifications','notification.incident','notification',$1,$2)",[n.id,{code}]);
+ if(n.kind!=="system_alert")await c.query(`INSERT INTO notifications(kind,channel,recipient,clinic_contact_id,template,payload,scheduled_for,dedupe_key)
+  SELECT 'system_alert',cc.channel,cc.normalized_value,cc.id,'system_alert','{}'::jsonb,clock_timestamp(),
+   'notification_incident:'||$1::text||':'||cc.id::text
+  FROM clinic_contacts cc CROSS JOIN app_settings s WHERE cc.active AND cc.normalized_value IS NOT NULL AND s.id=1
+  AND CASE WHEN cc.channel='email' THEN s.email_enabled ELSE s.whatsapp_enabled END
+  ON CONFLICT(dedupe_key) DO NOTHING`,[n.id]);
+}
+export async function result(pool:Pool,id:string,input:unknown,hash:string){
+ const v=resultInput.parse(input);
+ return transact(pool,c=>inbox(c,"n8n",v.eventId,hash,"result",async()=>{
+  const {n,a}=await lock(c,id,v);
+  if(v.provider!==(n.channel==="whatsapp"?"wawp":"smtp"))fail("PROVIDER_MISMATCH",422);
+  if(!a.authorized_at)fail("ATTEMPT_NOT_AUTHORIZED",409);
+  const outcome=classify(v),current=n.current_attempt_id===a.id;
+  await event(c,a.id,"result",{outcome:outcome.state,errorCode:outcome.code,stale:!current},v.eventId,hash);
+  // A second event can carry late acceptance; it may never undo an acceptance.
+  if(a.outcome==="accepted"){if(outcome.state!=="accepted")await incident(c,n,"conflicting_result");await releaseRecipient(c,a.id);return {processed:true};}
+  if(a.finished_at&&a.outcome!=="unknown"&&outcome.state!=="accepted"){await incident(c,n,"conflicting_result");return {processed:true};}
+  if(a.finished_at&&a.outcome!=="unknown"&&outcome.state==="accepted")await incident(c,n,"conflicting_result");
+  await c.query("UPDATE notification_attempts SET outcome=$2,finished_at=clock_timestamp(),provider=$3,error_code=$4,external_message_id=$5,template_version=$6 WHERE id=$1",
+   [a.id,outcome.state==="failed"?"rejected":outcome.state,v.provider,outcome.code,v.externalMessageId??null,v.templateVersion??null]);
+  if(n.accepted_at){
+   // A late acceptance of another claim must not strand this claim/recipient.
+   // Preserve notification acceptance; retain the contradictory attempt evidence.
+   await incident(c,n,outcome.state==="accepted"?"duplicate_acceptance_risk":"conflicting_result");
+   await releaseRecipient(c,a.id);return {processed:true};
+  }
+  if(outcome.state==="accepted"){
+   await c.query(`UPDATE notifications SET status=CASE WHEN status='cancelled' THEN status ELSE 'accepted' END,
+    accepted_at=COALESCE(accepted_at,clock_timestamp()),external_message_id=COALESCE(external_message_id,$2),
+    terminal_at=COALESCE(terminal_at,clock_timestamp()),terminal_reason=CASE WHEN cancel_requested_at IS NOT NULL THEN 'accepted_after_cancellation' ELSE 'provider_accepted' END,
+    lease_expires_at=NULL,next_attempt_at=NULL,last_error_code=NULL WHERE id=$1`,[id,v.externalMessageId??null]);
+   if(!current||n.cancel_requested_at)await incident(c,n,!current?"late_acceptance":"accepted_after_cancellation");
+   await releaseRecipient(c,a.id);
+  }else if(current){
+   const now=z.object({now:z.date()}).parse((await c.query("SELECT clock_timestamp() AS now")).rows[0]).now;
+   const retry=outcome.retry&&n.attempts<n.max_attempts&&!n.cancel_requested_at;
+   await c.query(`UPDATE notifications SET status=$2,last_error_code=$3,terminal_at=CASE WHEN $4 THEN NULL ELSE clock_timestamp() END,
+    terminal_reason=CASE WHEN $4 THEN NULL ELSE $3 END,next_attempt_at=$5,lease_expires_at=NULL WHERE id=$1`,
+    [id,n.cancel_requested_at&&outcome.state!=="unknown"?"cancelled":outcome.state,outcome.code,retry,retry?backoff(n.attempts,now,v.retryAfterSeconds):null]);
+   // A reported result ends this invocation, including uncertainty. The SAME
+   // notification stays terminal unknown; other distinct messages are not frozen.
+   await releaseRecipient(c,a.id);
+   if(!retry&&outcome.state!=="skipped")await incident(c,n,outcome.code??"failed");
+  }
+  return {processed:true};
+ }));
+}
+export async function sweep(pool:Pool){
+ return transact(pool,async c=>{
+  const rows=z.array(notification).parse((await c.query("SELECT * FROM notifications WHERE status='sending' AND lease_expires_at<=clock_timestamp() ORDER BY id FOR UPDATE SKIP LOCKED")).rows);
+  let unknown=0,requeued=0;
+  for(const n of rows){
+   const a=attempt.parse((await c.query("SELECT * FROM notification_attempts WHERE id=$1 FOR UPDATE",[n.current_attempt_id])).rows[0]);
+   const state=a.authorized_at?"unknown":n.cancel_requested_at?"cancelled":"pending";
+   await c.query("UPDATE notifications SET status=$2,lease_expires_at=NULL,last_error_code=$3,terminal_at=CASE WHEN $2='pending' THEN NULL ELSE clock_timestamp() END,terminal_reason=$3,next_attempt_at=CASE WHEN $2='pending' THEN clock_timestamp()+interval '1 minute' ELSE NULL END WHERE id=$1",[n.id,state,a.authorized_at?"lease_expired_after_authorization":"lease_expired_before_authorization"]);
+   await c.query("UPDATE notification_attempts SET outcome=$2,finished_at=clock_timestamp(),error_code='lease_expired' WHERE id=$1",[a.id,a.authorized_at?"unknown":"skipped"]);
+   await event(c,a.id,"lease_expired",{authorized:!!a.authorized_at});
+   // Lease resolution is not permission to resend: unknown remains terminal.
+   await releaseRecipient(c,a.id);
+   if(a.authorized_at){unknown++;await incident(c,n,"lease_expired_after_authorization");}else requeued++;
+  }
+  // A late acceptance may have finalized the notification while a newer
+  // authorized attempt was still in flight. Its recipient lease must still end,
+  // even though the accepted notification is no longer in the sending scan.
+  const orphans=z.array(z.object({id:z.uuid(),active_attempt_id:z.uuid()})).parse((await c.query(`SELECT n.id,r.active_attempt_id
+   FROM recipient_dispatch_state r JOIN notification_attempts a ON a.id=r.active_attempt_id
+   JOIN notifications n ON n.id=a.notification_id
+   WHERE r.lease_expires_at<=clock_timestamp() AND n.status<>'sending'
+   ORDER BY n.id FOR UPDATE OF n SKIP LOCKED`)).rows);
+  for(const orphan of orphans){
+   const a=attempt.parse((await c.query("SELECT * FROM notification_attempts WHERE id=$1 FOR UPDATE",[orphan.active_attempt_id])).rows[0]);
+   if(!a.finished_at){
+    await c.query("UPDATE notification_attempts SET outcome='unknown',finished_at=clock_timestamp(),error_code='orphan_lease_expired' WHERE id=$1",[a.id]);
+    await event(c,a.id,"orphan_lease_expired",{notificationAlreadyFinal:true});unknown++;
+   }
+   await releaseRecipient(c,a.id);
+  }
+  return {unknown,requeued};
+ });
+}
+export async function dispatchVariables(c:PoolClient,n:Notification,appUrl:string){
+ const s=z.object({clinic_name:z.string(),clinic_address:z.string(),timezone:z.string()}).parse((await c.query("SELECT clinic_name,clinic_address,timezone FROM app_settings WHERE id=1")).rows[0]);
+ const a=n.appointment_id?z.object({starts_at:z.date(),patient_name:z.string()}).parse((await c.query("SELECT starts_at,patient_name FROM appointments WHERE id=$1",[n.appointment_id])).rows[0]):null;
+ const action=n.kind==="clinic_notice"?z.object({type:z.enum(["created","cancelled","rescheduled"])}).parse((await c.query("SELECT type FROM appointment_events WHERE id=$1",[n.event_id])).rows[0]).type:undefined;
+ return variablesSchema.parse({
+  clinicName:s.clinic_name,clinicAddress:s.clinic_address,timezone:s.timezone,eventKind:n.kind,
+  manageUrl:new URL(n.appointment_id?"/mis-citas/"+n.appointment_id:"/admin/notificaciones",appUrl).href,
+  ...(action?{eventAction:action}:{}),
+  ...(a?{appointmentId:n.appointment_id,patientName:a.patient_name,dateLabel:formatInTimeZone(a.starts_at,s.timezone,"date"),timeLabel:formatInTimeZone(a.starts_at,s.timezone,"time")}:
+  n.kind==="daily_digest"?{count:z.object({count:z.number().int().min(0)}).parse(n.payload).count}:{}),
+ });
+}
+export async function dispatch(pool:Pool,config:TransportConfig,fetcher:typeof fetch=fetch){
+ if(!config.enabled)fail("TRANSPORT_DISABLED",503);
+ const webhook=new URL(config.webhookUrl);
+ const runId=z.object({id:z.uuid()}).parse((await pool.query("INSERT INTO dispatcher_runs(status) VALUES('running') RETURNING id")).rows[0]).id;
+ let count=0;
+ try{
+  const rows=await claim(pool,true);
+  await Promise.all(rows.map(async n=>{
+   const c=await pool.connect();let variables;try{variables=await dispatchVariables(c,n,config.appUrl);}finally{c.release();}
+   const eventId=randomUUID();
+   const payload={eventId,notificationId:n.id,attemptId:n.current_attempt_id,attemptNo:n.claims_count,lockToken:n.lock_token,
+    expiresAt:n.lease_expires_at!.toISOString(),dedupeKey:n.dedupe_key,channel:n.channel,recipient:n.recipient,kind:n.kind,template:n.template,variables};
+   const raw=JSON.stringify(payload);
+   // A webhook HTTP timeout/error never proves whether n8n authorized the send.
+   // Do not mutate state here: sweep distinguishes pre-permit from post-permit.
+   try{const response=await fetcher(webhook,{method:"POST",redirect:"error",signal:AbortSignal.timeout(15_000),
+    headers:{"content-type":"application/json",...sign(config.webhookSecret,"POST",webhook.pathname,eventId,raw)},body:raw});
+    await response.body?.cancel();
+   }catch{/* No response/body/URL is logged: these can contain credentials or PII. */}
+   count++;
+  }));
+  await pool.query("UPDATE dispatcher_runs SET status='completed',finished_at=clock_timestamp(),counts=$2 WHERE id=$1",[runId,{claimed:count}]);
+ }catch(e){await pool.query("UPDATE dispatcher_runs SET status='failed',finished_at=clock_timestamp(),error_code='dispatch_failed' WHERE id=$1",[runId]);throw e;}
+ return {claimed:count};
+}
