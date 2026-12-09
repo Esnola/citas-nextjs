@@ -84,7 +84,7 @@ describe("n8n transport contract", () => {
     expect(p.classify("wawp", { statusCode, body: { message_id: "not-a-verified-fixture" } }, body.recipient))
       .toEqual({ outcome: "unknown", errorCode: "wawp_unverified_response" });
   });
-  it("does not invent a Wawp success schema or SMTP acceptance after an error", () => {
+  it("does not accept undocumented Wawp schemas or SMTP acceptance after an error", () => {
     expect(p.classify("wawp", { statusCode: 200, body: { id: "x", success: true } }, body.recipient).outcome).toBe("unknown");
     expect(p.classify("smtp", { error: "timeout" }, body.recipient).outcome).toBe("unknown");
     expect(p.classify("smtp", { accepted: [], rejected: [body.recipient], messageId: "m" }, body.recipient).outcome).toBe("unknown");
@@ -94,6 +94,28 @@ describe("n8n transport contract", () => {
       expect(p.classify("smtp", { accepted: [body.recipient], rejected: [], messageId }, body.recipient))
         .toEqual({ outcome: "unknown", errorCode: "smtp_ambiguous_result" });
     }
+  });
+  it("records documented Wawp 200 Message identity as accepted, never delivered", () => {
+    const recipient = "+34600000000", chatId = "34600000000@c.us";
+    const messageId = { fromMe: true, remote: chatId, id: "MSG_ID_123456",
+      _serialized: "true_" + chatId + "_MSG_ID_123456" };
+    const response = { statusCode: 200, body: { id: messageId, to: chatId, ack: 0 } };
+    expect(p.classify("wawp", response, recipient))
+      .toEqual({ outcome: "accepted", externalMessageId: messageId._serialized });
+    for (const ack of [1, 2, 3])
+      expect(p.classify("wawp", { ...response, body: { ...response.body, ack } }, recipient).outcome).toBe("accepted");
+    for (const invalid of [
+      { ...response, error: "timeout" },
+      { ...response, statusCode: 500 },
+      { ...response, body: { ...response.body, error: "rejected" } },
+      { ...response, body: { ...response.body, to: "other@c.us" } },
+      { ...response, body: { ...response.body, id: { ...messageId, fromMe: false } } },
+      { ...response, body: { ...response.body, id: { ...messageId, remote: "other@c.us" } } },
+      { ...response, body: { ...response.body, id: { ...messageId, _serialized: "wrong" } } },
+      { ...response, body: { ...response.body, id: { ...messageId, id: "bad id" } } },
+      { ...response, body: { ...response.body, id: { ...messageId, _serialized: "x".repeat(257) } } },
+    ]) expect(p.classify("wawp", invalid, recipient))
+      .toEqual({ outcome: "unknown", errorCode: "wawp_unverified_response" });
   });
   it("rejects clinical variables, unknown templates, header injection, invalid/expired attempts", () => {
     expect(() => p.dispatch({ ...body, variables: { admin_notes: "private" } }, now)).toThrow();
@@ -129,12 +151,12 @@ const exports = ["citas-dispatch", "citas-inbound", "citas-daily-digest", "citas
 
 // Local interpreter executes exported Code nodes and IF expressions. All HTTP/SMTP
 // effects are fakes; no socket, credential or production n8n instance is involved.
-async function runDispatch(decisions: string[], smtpResponse: Json, tamper = false, channel = "email", smtpVerified = "true") {
+async function runDispatch(decisions: string[], smtpResponse: Json, tamper = false, channel = "email", smtpVerified = "true", smtpFrom = "clinic@example.invalid") {
   const w = exports[0], snapshots: Record<string, Json> = {};
   const counters = { authorize: 0, smtp: 0, wawp: 0, callbacks: [] as Json[] };
   const env = {
     CITAS_NEXT_TO_N8N_HMAC_SECRET: secret, CITAS_N8N_TO_NEXT_HMAC_SECRET: secret + "-opposite",
-    CITAS_INTERNAL_BASE_URL: "https://next.example.invalid", CITAS_SMTP_FROM: "clinic@example.invalid",
+    CITAS_INTERNAL_BASE_URL: "https://next.example.invalid", CITAS_SMTP_FROM: smtpFrom,
     CITAS_SMTP_15S_VERIFIED: smtpVerified,
   };
   const lookup = (name: string) => ({ first: () => ({ json: snapshots[name] }) });
@@ -192,10 +214,18 @@ describe("exported dispatch execution with local fakes", () => {
     expect(c.smtp).toBe(1);
     expect(c.callbacks[0]).toMatchObject({ outcome: "unknown", errorCode: "smtp_ambiguous_result" });
   });
-  it("rejects tampered dispatch and closes Wawp before authorization", async () => {
+  it("rejects tampered dispatch and keeps the email-only SMTP gates closed", async () => {
     await expect(runDispatch(["send"], {}, true)).rejects.toThrow("INVALID_HMAC");
-    await expect(runDispatch(["send"], {}, false, "whatsapp")).rejects.toThrow("WAWP_PRODUCTION_GATE_CLOSED");
     await expect(runDispatch(["send"], {}, false, "email", "false")).rejects.toThrow("SMTP_15S_GATE_CLOSED");
+    await expect(runDispatch(["send"], {}, false, "email", "true", "")).rejects.toThrow("SMTP_FROM_REQUIRED");
+  });
+  it("allows WhatsApp authorization without SMTP evidence or a sender, but still obeys skip/wait", async () => {
+    const c = await runDispatch(["send", "skip", "wait", "lost"], {}, false, "whatsapp", "false", "");
+    expect(c.authorize).toBe(4);
+    expect(c.wawp).toBe(1);
+    expect(c.smtp).toBe(0);
+    expect(c.callbacks).toHaveLength(1);
+    expect(c.callbacks[0]).toMatchObject({ outcome: "unknown", provider: "wawp" });
   });
 });
 
@@ -234,8 +264,12 @@ describe("importable n8n graphs and fail-closed defaults", () => {
     expect(text).not.toContain("$env.WAWP");
     expect(text).not.toContain("access_token=");
     expect(text).toContain("respect_opt_out:true");
-    expect(text).toContain("WAWP_PRODUCTION_GATE_CLOSED");
-    const expression = String(w.nodes.find(n => n.name === "Wawp one call")?.parameters.body).slice(3, -2);
+    expect(text).not.toContain("WAWP_PRODUCTION_GATE_CLOSED");
+    const wawp = w.nodes.find(n => n.name === "Wawp one call")!;
+    expect(wawp.parameters).toMatchObject({ contentType: "json", specifyBody: "json" });
+    expect(wawp.parameters).not.toHaveProperty("body");
+    expect(wawp.parameters).not.toHaveProperty("rawContentType");
+    const expression = String(wawp.parameters.jsonBody).slice(3, -2);
     for (const kind of ["confirmation", "cancellation", "reschedule", "reminder", "clinic_notice", "daily_digest", "system_alert"]) {
       const lookup = () => ({ first: () => ({ json: { d: { kind, recipient: "+34600000000", message: "fixture" } } }) });
       const payload = JSON.parse(new Function("$", `return (${expression})`)(lookup));

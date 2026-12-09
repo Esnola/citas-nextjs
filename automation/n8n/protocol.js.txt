@@ -91,8 +91,22 @@ function protocol(crypto) {
     }, secret, now);
   }
   function classify(provider, response, recipient) {
-    // Wawp has no verified response fixture. Even HTTP 200 is not parsed as success.
-    if (provider === 'wawp') return { outcome: 'unknown', errorCode: 'wawp_unverified_response' };
+    if (provider === 'wawp') {
+      // Documented v2/send/text 200 Message object (docs inspected 2026-12-09).
+      // 200 means accepted/queued only, never delivered/read. Do not infer ACK state.
+      const body = response?.body, messageId = body?.id;
+      const chatId = typeof recipient === 'string' ? recipient.slice(1) + '@c.us' : '';
+      if (response?.statusCode === 200 && !response.error && !body?.error &&
+          messageId?.fromMe === true && messageId.remote === chatId && body.to === chatId &&
+          typeof messageId.id === 'string' && /^[\x21-\x7e]{1,256}$/.test(messageId.id) &&
+          typeof messageId._serialized === 'string' &&
+          /^[\x21-\x7e]{1,256}$/.test(messageId._serialized) &&
+          messageId._serialized === 'true_' + chatId + '_' + messageId.id) {
+        return { outcome: 'accepted', externalMessageId: messageId._serialized };
+      }
+      // Unknown engine/schema, timeout or HTTP error: never retry a potentially sent message.
+      return { outcome: 'unknown', errorCode: 'wawp_unverified_response' };
+    }
     if (response && !response.error && Array.isArray(response.accepted) &&
         response.accepted.includes(recipient) && Array.isArray(response.rejected) &&
         response.rejected.length === 0 && typeof response.messageId === 'string' &&

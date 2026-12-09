@@ -10,7 +10,7 @@ SERVICE="citas.service"
 BRANCH="${DEPLOY_BRANCH:-main}"
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -ne 0 ] || fail 'Run as the app owner: sudo -u citas bash /srv/citas/scripts/deploy.sh'
-for command in git node pnpm stat sudo; do
+for command in git node pnpm stat sudo mktemp cp rm; do
   command -v "$command" >/dev/null || fail "Missing $command; install the documented Node/pnpm/native-host prerequisites."
 done
 [ -f "$ENV_FILE" ] && [ -r "$ENV_FILE" ] || fail 'Missing readable private env; provision /etc/citas/citas.env for the app owner first.'
@@ -28,6 +28,15 @@ set +a
 # Detect missing GitHub deploy-key access before changing dependencies/schema or stopping the app.
 # Remote must use a read-only deploy key, never an embedded token.
 git pull --ff-only origin "$BRANCH"
+# Next rewrites this tracked generated file from .next/dev/types to .next/types.
+# Preserve the clean checkout copy even on build failure, so the next deploy can run.
+generated_env_backup="$(mktemp)"
+cp next-env.d.ts "$generated_env_backup"
+cleanup_generated_env() {
+  cp "$generated_env_backup" next-env.d.ts
+  rm -f "$generated_env_backup"
+}
+trap cleanup_generated_env EXIT
 # Stop before dependency/schema changes and the in-place .next build.
 # Failure deliberately leaves the service stopped; do not restore old code over a new schema.
 sudo -n /usr/bin/systemctl stop "$SERVICE"

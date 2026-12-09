@@ -63,10 +63,11 @@ else if (typeof input.json.body === 'string') raw = Buffer.from(input.json.body,
 else throw new Error('RAW_BODY_REQUIRED');
 const d = p.dispatch(p.verify(raw, input.json.headers, '/webhook/citas-dispatch', $env.CITAS_NEXT_TO_N8N_HMAC_SECRET));
 if (!/^https:\\/\\/[^/?#]+$/.test($env.CITAS_INTERNAL_BASE_URL || '')) throw new Error('INTERNAL_HTTPS_ORIGIN_REQUIRED');
-// Fail closed before authorize: remove only after credential body-auth + response fixture are verified.
-if (d.channel === 'whatsapp') throw new Error('WAWP_PRODUCTION_GATE_CLOSED');
-if ($env.CITAS_SMTP_15S_VERIFIED !== 'true') throw new Error('SMTP_15S_GATE_CLOSED');
-if (!p.validEmail($env.CITAS_SMTP_FROM)) throw new Error('SMTP_FROM_REQUIRED');
+// SMTP evidence is channel-specific: it must not block an approved WhatsApp dispatch.
+if (d.channel === 'email') {
+  if ($env.CITAS_SMTP_15S_VERIFIED !== 'true') throw new Error('SMTP_15S_GATE_CLOSED');
+  if (!p.validEmail($env.CITAS_SMTP_FROM)) throw new Error('SMTP_FROM_REQUIRED');
+}
 return [{json:{d,...p.authorize(d,$env.CITAS_N8N_TO_NEXT_HMAC_SECRET)}}];`);
 const auth = http('Authorize');
 auth.retryOnFail = false;
@@ -84,9 +85,13 @@ const wawp = http('Wawp one call', true);
 wawp.parameters = {
   ...wawp.parameters, url: 'https://api.wawp.net/v2/send/text',
   authentication: 'genericCredentialType', genericAuthType: 'httpCustomAuth',
-  sendHeaders: false, sendBody: true, contentType: 'raw', rawContentType: 'application/json',
-  body: "={{ JSON.stringify({chatId:$('Prepare dispatch').first().json.d.recipient.slice(1)+'@c.us',message:$('Prepare dispatch').first().json.d.message,message_type:['confirmation','cancellation','reschedule'].includes($('Prepare dispatch').first().json.d.kind)?'transactional':'notification',respect_opt_out:true}) }}",
+  sendHeaders: false, sendBody: true, contentType: 'json', specifyBody: 'json',
+  jsonBody: "={{ JSON.stringify({chatId:$('Prepare dispatch').first().json.d.recipient.slice(1)+'@c.us',message:$('Prepare dispatch').first().json.d.message,message_type:['confirmation','cancellation','reschedule'].includes($('Prepare dispatch').first().json.d.kind)?'transactional':'notification',respect_opt_out:true}) }}",
 };
+// Raw body is a string: n8n 2.49.5 spreads it into character keys when merging Custom Auth.
+// JSON body is parsed into an object before credential.body is merged (no secret in Code nodes).
+delete wawp.parameters.body;
+delete wawp.parameters.rawContentType;
 wawp.credentials = { httpCustomAuth: { id: 'CONFIGURE_WAWP_CREDENTIAL', name: 'Wawp body auth (configure)' } };
 const emailResult = code('Email result', `return [{json:p.result($('Prepare dispatch').first().json.d,'smtp',$input.first().json,$env.CITAS_N8N_TO_NEXT_HMAC_SECRET)}];`);
 const wawpResult = code('Wawp result', `return [{json:p.result($('Prepare dispatch').first().json.d,'wawp',$input.first().json,$env.CITAS_N8N_TO_NEXT_HMAC_SECRET)}];`);
