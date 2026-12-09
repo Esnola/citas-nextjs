@@ -258,7 +258,7 @@ describe("importable n8n graphs and fail-closed defaults", () => {
   });
   it("contains native email and credentials-only Wawp without live credential values", () => {
     const w = exports[0];
-    expect(w.nodes.find(n => n.name === "Email native")?.type).toBe("n8n-nodes-base.emailSend");
+    expect(w.nodes.find(n => n.name === "Email native")).toMatchObject({ type: "n8n-nodes-base.emailSend", disabled: true });
     expect(w.nodes.find(n => n.name === "Wawp one call")?.credentials).toHaveProperty("httpCustomAuth");
     const text = JSON.stringify(exports);
     expect(text).not.toContain("$env.WAWP");

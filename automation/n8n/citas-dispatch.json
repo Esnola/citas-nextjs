@@ -145,6 +145,7 @@
       "name": "Email native",
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
+      "disabled": true,
       "retryOnFail": false,
       "onError": "continueRegularOutput",
       "parameters": {

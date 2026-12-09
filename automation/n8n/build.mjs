@@ -73,7 +73,7 @@ const auth = http('Authorize');
 auth.retryOnFail = false;
 auth.onError = 'continueRegularOutput';
 const email = {
-  id: 'Email native', name: 'Email native', type: 'n8n-nodes-base.emailSend', typeVersion: 2.1,
+  id: 'Email native', name: 'Email native', type: 'n8n-nodes-base.emailSend', typeVersion: 2.1, disabled: true,
   retryOnFail: false, onError: 'continueRegularOutput',
   parameters: { fromEmail: '={{ $env.CITAS_SMTP_FROM }}',
     toEmail: "={{ $('Prepare dispatch').first().json.d.recipient }}",
@@ -81,6 +81,7 @@ const email = {
     text: "={{ $('Prepare dispatch').first().json.d.message }}", options: { appendAttribution: false } },
   // Intentionally unconfigured: a nonexistent placeholder credential blocks publishing
   // the entire workflow in n8n 2.49.5, including the independently gated WhatsApp path.
+  // The node is also disabled because publication validates required SMTP credentials.
 };
 const wawp = http('Wawp one call', true);
 wawp.parameters = {
