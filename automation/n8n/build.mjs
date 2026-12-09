@@ -79,14 +79,15 @@ const email = {
     toEmail: "={{ $('Prepare dispatch').first().json.d.recipient }}",
     subject: "={{ $('Prepare dispatch').first().json.d.subject }}", emailFormat: 'text',
     text: "={{ $('Prepare dispatch').first().json.d.message }}", options: { appendAttribution: false } },
-  credentials: { smtp: { id: 'CONFIGURE_SMTP_CREDENTIAL', name: 'Citas SMTP (configure)' } },
+  // Intentionally unconfigured: a nonexistent placeholder credential blocks publishing
+  // the entire workflow in n8n 2.49.5, including the independently gated WhatsApp path.
 };
 const wawp = http('Wawp one call', true);
 wawp.parameters = {
   ...wawp.parameters, url: 'https://api.wawp.net/v2/send/text',
   authentication: 'genericCredentialType', genericAuthType: 'httpCustomAuth',
   sendHeaders: false, sendBody: true, contentType: 'json', specifyBody: 'json',
-  jsonBody: "={{ JSON.stringify({chatId:$('Prepare dispatch').first().json.d.recipient.slice(1)+'@c.us',message:$('Prepare dispatch').first().json.d.message,message_type:['confirmation','cancellation','reschedule'].includes($('Prepare dispatch').first().json.d.kind)?'transactional':'notification',respect_opt_out:true}) }}",
+  jsonBody: "={{ ({chatId:$('Prepare dispatch').first().json.d.recipient.slice(1)+'@c.us',message:$('Prepare dispatch').first().json.d.message,message_type:['confirmation','cancellation','reschedule'].includes($('Prepare dispatch').first().json.d.kind)?'transactional':'notification',respect_opt_out:true}) }}",
 };
 // Raw body is a string: n8n 2.49.5 spreads it into character keys when merging Custom Auth.
 // JSON body is parsed into an object before credential.body is merged (no secret in Code nodes).

@@ -272,7 +272,7 @@ describe("importable n8n graphs and fail-closed defaults", () => {
     const expression = String(wawp.parameters.jsonBody).slice(3, -2);
     for (const kind of ["confirmation", "cancellation", "reschedule", "reminder", "clinic_notice", "daily_digest", "system_alert"]) {
       const lookup = () => ({ first: () => ({ json: { d: { kind, recipient: "+34600000000", message: "fixture" } } }) });
-      const payload = JSON.parse(new Function("$", `return (${expression})`)(lookup));
+      const payload = new Function("$", `return (${expression})`)(lookup);
       expect(payload.message_type).toBe(["confirmation", "cancellation", "reschedule"].includes(kind) ? "transactional" : "notification");
       expect(payload.respect_opt_out).toBe(true);
     }

@@ -157,12 +157,6 @@
           "appendAttribution": false
         }
       },
-      "credentials": {
-        "smtp": {
-          "id": "CONFIGURE_SMTP_CREDENTIAL",
-          "name": "Citas SMTP (configure)"
-        }
-      },
       "position": [
         1300,
         0
@@ -202,7 +196,7 @@
         "authentication": "genericCredentialType",
         "genericAuthType": "httpCustomAuth",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({chatId:$('Prepare dispatch').first().json.d.recipient.slice(1)+'@c.us',message:$('Prepare dispatch').first().json.d.message,message_type:['confirmation','cancellation','reschedule'].includes($('Prepare dispatch').first().json.d.kind)?'transactional':'notification',respect_opt_out:true}) }}"
+        "jsonBody": "={{ ({chatId:$('Prepare dispatch').first().json.d.recipient.slice(1)+'@c.us',message:$('Prepare dispatch').first().json.d.message,message_type:['confirmation','cancellation','reschedule'].includes($('Prepare dispatch').first().json.d.kind)?'transactional':'notification',respect_opt_out:true}) }}"
       },
       "credentials": {
         "httpCustomAuth": {
