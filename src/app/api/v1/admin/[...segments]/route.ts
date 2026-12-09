@@ -41,6 +41,7 @@ async function route(req:Request,ctx:Context){
   if(s[0]==="patients"&&s.length===2){
    if(method==="GET"){const out=await admin.patientDetail(pool,actor,Number(s[1]),q,secret);const r=api.json(out);r.headers.set("ETag",`"${out.profile.version}"`);return r;}
    if(method==="PUT")return api.json(await admin.savePatient(pool,actor,input,Number(s[1]),ver()));
+   if(method==="DELETE"){await admin.removePatient(pool,actor,Number(s[1]),ver());return new Response(null,{status:204});}
   }
   if(path==="settings"){
    if(method==="GET")return etag(await admin.getSettings(pool,actor));

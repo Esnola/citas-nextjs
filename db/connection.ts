@@ -1,7 +1,7 @@
 import { Pool } from "pg";
 import { z } from "zod";
-import { loadEnvConfig } from "@next/env";
-loadEnvConfig(process.cwd());
+import nextEnv from "@next/env";
+nextEnv.loadEnvConfig(process.cwd());
 export function migrationPool() {
   const url = z.url().parse(process.env.MIGRATION_DATABASE_URL);
   const parsed=new URL(url);

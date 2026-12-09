@@ -4,6 +4,11 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import type { NotificationHistoryPage } from "@/server/services/notification-history";
 import { dateLabel, kindLabels, statusLabels } from "./labels";
+// Medianoche en hora de Madrid para una fecha AAAA-MM-DD, con el desfase de ese día (invierno +01:00, verano +02:00).
+function madridMidnight(day: string) {
+  const hour = new Intl.DateTimeFormat("en-GB", {timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", hour12: false});
+  return [`${day}T00:00:00+01:00`, `${day}T00:00:00+02:00`].find(v => hour.format(new Date(v)) === "00:00") ?? `${day}T00:00:00+01:00`;
+}
 
 export function NotificationHistoryList() {
   const [query, setQuery] = useState("");
@@ -36,7 +41,7 @@ export function NotificationHistoryList() {
     const params = new URLSearchParams();
     for (const [key, raw] of new FormData(form)) {
       const value = String(raw).trim();
-      if (value) params.set(key, key === "from" || key === "to" ? `${value}T00:00:00Z` : value);
+      if (value) params.set(key, key === "from" || key === "to" ? madridMidnight(String(value)) : value);
     }
     setQuery(params.toString()); setReload(v => v + 1);
   }
@@ -60,8 +65,8 @@ export function NotificationHistoryList() {
       <details className="mt-4">
         <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-primary">Más filtros: fechas e ID de cita</summary>
         <div className="grid gap-4 md:grid-cols-3">
-          <label>Desde creación (UTC)<input name="from" type="date"/></label>
-          <label>Hasta creación, excluido (UTC)<input name="to" type="date"/></label>
+          <label>Creado desde<input name="from" type="date"/></label>
+          <label>Creado antes de<input name="to" type="date"/></label>
           <label>ID de cita<input name="appointmentId" placeholder="UUID de la cita" maxLength={36}/></label>
         </div>
       </details>

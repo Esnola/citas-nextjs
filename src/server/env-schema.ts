@@ -1,5 +1,7 @@
 import { z } from "zod";
 const optional = z.string().trim().default("");
+const LOCAL_SMTP_HOSTS = ["localhost","127.0.0.1","::1","[::1]"];
+export const isLocalDevSmtp = (host:string,nodeEnv:string) => nodeEnv !== "production" && LOCAL_SMTP_HOSTS.includes(host);
 const bool = z.enum(["true","false"]).default("false").transform(v => v === "true");
 export const envSchema = z.object({
   NODE_ENV: z.enum(["development","test","production"]).default("development"),
@@ -23,7 +25,7 @@ export const envSchema = z.object({
   if ([...u.searchParams.keys()].some(k => k.startsWith("ssl"))) ctx.addIssue({code:"custom",message:"Configure TLS through DATABASE_TLS_MODE/CA, not URL parameters",path:["DATABASE_URL"]});
   if (!["localhost","127.0.0.1","[::1]"].includes(u.hostname) && (e.DATABASE_TLS_MODE !== "verify-full" || !e.DATABASE_CA)) ctx.addIssue({code:"custom",message:"Remote PostgreSQL requires verify-full and CA",path:["DATABASE_TLS_MODE"]});
   if (e.NODE_ENV === "production" && new URL(e.AUTH_URL).protocol !== "https:") ctx.addIssue({code:"custom",message:"Production requires HTTPS",path:["AUTH_URL"]});
-  if (e.AUTH_EMAIL_ENABLED) for (const k of ["SMTP_HOST","SMTP_USER","SMTP_PASSWORD","SMTP_FROM"] as const) {
+  if (e.AUTH_EMAIL_ENABLED) for (const k of (isLocalDevSmtp(e.SMTP_HOST,e.NODE_ENV) ? ["SMTP_HOST","SMTP_FROM"] as const : ["SMTP_HOST","SMTP_USER","SMTP_PASSWORD","SMTP_FROM"] as const)) {
     if (!e[k]) ctx.addIssue({code:"custom",message:"Required when email enabled",path:[k]});
   }
   if (e.SMTP_FROM && !z.email().safeParse(e.SMTP_FROM).success) ctx.addIssue({code:"custom",message:"Use a plain verified sender email",path:["SMTP_FROM"]});

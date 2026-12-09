@@ -26,21 +26,47 @@ Node ≥22.12 (launcher probado con22.12.0; cadena completa con22.23.5), pnpm12.
 cp .env.example .env.local
 # Configurar privadamente credenciales locales; nunca pegarlas en chat.
 pnpm install --frozen-lockfile
-docker compose --env-file .env.local up -d
+# Arranca PostgreSQL local (EnvKit: envkit start postgres). Sin Docker.
+pnpm db:setup
 pnpm db:migrate
 pnpm db:seed
 pnpm dev
 ```
 
-Docker exige daemon activo: no se ha arrancado Docker ni modificado el Mac.
-La evidencia de esta fase usa **PostgreSQL15 nativo en worker privado**, no Docker.
-`db/bootstrap.sh` provisiona `btree_gist` y `pgcrypto` como DBA en un volumen vacío.
+Sin Docker: PostgreSQL corre en local (EnvKit, DBngin o Homebrew) en 127.0.0.1:5432.
+`pnpm db:setup` (`scripts/db-setup-local.sh`) crea la base, los roles `citas_migrator`/`citas_app`
+con las contraseñas de las URLs de `.env.local` y las extensiones, como superusuario local
+(`PGSUPERUSER`, por defecto `postgres`; `PSQL` para indicar otro `psql`).
 Para una DB preexistente, el DBA instala las extensiones sin elevar `citas_app`:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 ```
+
+### Correo local con Mailpit (enlace mágico)
+
+En desarrollo, con `SMTP_HOST` local (`127.0.0.1`/`localhost`) y `NODE_ENV` distinto de
+`production`, el enlace mágico sale por SMTP plano sin TLS y sin usuario. En cualquier otro
+host se mantiene TLS obligatorio con certificado verificado.
+
+```sh
+envkit start mailpit   # SMTP 1025, bandeja web http://localhost:8025
+```
+
+```dotenv
+AUTH_EMAIL_ENABLED=true
+SMTP_HOST=127.0.0.1
+SMTP_PORT=1025
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASSWORD=
+SMTP_FROM=citas@clinica.test
+ADMIN_EMAILS=tu@correo.com
+```
+
+Reiniciar `pnpm dev`, pedir acceso en `/acceso` y abrir el enlace desde http://localhost:8025.
+El correo de `ADMIN_EMAILS` recibe rol admin al entrar; el panel está en `/admin`.
 
 No editar migraciones001–005 una vez aplicadas; el runner comprueba checksums.
 006 añade únicamente índices operativos e historial, sin activar ningún gate.

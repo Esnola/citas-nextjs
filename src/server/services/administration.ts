@@ -11,7 +11,7 @@ import { utc,timezone,dateInZone,nextDate,dayOfWeek,boundary } from "./time";
 const uuid=z.uuid(),channel=z.enum(["email","whatsapp"]);
 const name=z.string().trim().min(1).max(100);
 const phone=z.string().refine(v=>!!parsePhoneNumberFromString(v)?.isValid()).transform(v=>parsePhoneNumberFromString(v)!.number);
-export const patientInput=z.strictObject({name,email:z.email().transform(v=>v.trim().toLowerCase()),phoneE164:phone,timezone,active:z.boolean().default(true)});
+export const patientInput=z.strictObject({name,email:z.email().transform(v=>v.trim().toLowerCase()),phoneE164:phone,timezone,active:z.boolean().default(true),channels:z.array(channel).max(2).optional()});
 const resourceInput=z.strictObject({name,active:z.boolean().default(false)});
 const rule=z.strictObject({weekday:z.number().int().min(0).max(6),startTime:z.string().regex(/^\d{2}:\d{2}$/),endTime:z.string().regex(/^\d{2}:\d{2}$/),active:z.boolean()}).refine(v=>v.startTime<v.endTime&&v.endTime<="23:59"&&v.startTime<="23:59"&&Number(v.startTime.slice(3))<60&&Number(v.endTime.slice(3))<60);
 export const rulesInput=z.strictObject({resourceId:uuid,rules:z.array(rule).max(100)}).superRefine((v,ctx)=>{
@@ -80,17 +80,56 @@ function page<T>(rows:T[],limit:number,filter:string,secret:string,key:(r:T)=>{v
 const paging={q:z.string().max(100).default(""),limit:z.coerce.number().int().min(1).max(100).default(25),cursor:z.string().max(2000).optional()};
 export async function patients(pool:Pool,actor:Actor,input:unknown,secret:string){
  admin(actor);const v=z.strictObject(paging).parse(input),filter=JSON.stringify({q:v.q,scope:"patients"}),last=cursor(v.cursor,filter,secret);
- const rows=(await pool.query('SELECT id,name,email,phone_e164 AS "phoneE164",timezone,active,profile_version AS version FROM users WHERE role=\'patient\' AND (name ILIKE $1 OR email ILIKE $1 OR phone_e164 ILIKE $1) AND id>$2 ORDER BY id LIMIT $3',["%"+v.q+"%",last?z.coerce.number().int().positive().parse(last.id):0,v.limit+1])).rows;
+ const rows=(await pool.query('SELECT id,name,email,phone_e164 AS "phoneE164",timezone,active,profile_version AS version FROM users WHERE role=\'patient\' AND email NOT LIKE \'%@eliminado.invalid\' AND (name ILIKE $1 OR email ILIKE $1 OR phone_e164 ILIKE $1) AND id>$2 ORDER BY id LIMIT $3',["%"+v.q+"%",last?z.coerce.number().int().positive().parse(last.id):0,v.limit+1])).rows;
  return page(rows,v.limit,filter,secret,r=>({value:String(r.id),id:String(r.id)}));
 }
 export async function patientDetail(pool:Pool,actor:Actor,id:number,input:unknown,secret:string){
  admin(actor);z.number().int().positive().parse(id);const v=z.strictObject({limit:paging.limit,cursor:paging.cursor}).parse(input);
  const c=await pool.connect();try{
-  const profile=(await c.query('SELECT id,name,email,phone_e164 AS "phoneE164",timezone,active,profile_version AS version FROM users WHERE id=$1 AND role=\'patient\'',[id])).rows[0];if(!profile)fail("NOT_FOUND",404);
+  const profile=(await c.query('SELECT id,name,email,phone_e164 AS "phoneE164",timezone,active,profile_version AS version FROM users WHERE id=$1 AND role=\'patient\' AND email NOT LIKE \'%@eliminado.invalid\'',[id])).rows[0];if(!profile)fail("NOT_FOUND",404);
+  const pendingAppointments=await pendingCount(c,id);
   const filter=JSON.stringify({id,scope:"history"}),last=cursor(v.cursor,filter,secret);
   const rows=(await c.query('SELECT id,starts_at AS "startsAt",ends_at AS "endsAt",status,version FROM appointments WHERE patient_id=$1 AND ($2::timestamptz IS NULL OR (starts_at,id)>($2,$3::uuid)) ORDER BY starts_at,id LIMIT $4',[id,last?.value??null,last?.id??null,v.limit+1])).rows;
-  await repo.audit(c,actor.id,"patient.viewed",String(id),"patient");return {profile,...page(rows,v.limit,filter,secret,r=>({value:r.startsAt.toISOString(),id:r.id}))};
+  await repo.audit(c,actor.id,"patient.viewed",String(id),"patient");return {profile,pendingAppointments,channels:await patientChannels(c,id),...page(rows,v.limit,filter,secret,r=>({value:r.startsAt.toISOString(),id:r.id}))};
  }finally{c.release();}
+}
+async function patientChannels(c:PoolClient,id:number){
+ const rows=(await c.query("SELECT channel,enabled,opted_out_at FROM patient_contact_preferences WHERE user_id=$1",[id])).rows as {channel:"email"|"whatsapp";enabled:boolean;opted_out_at:Date|null}[];
+ const one=(ch:"email"|"whatsapp")=>{const r=rows.find(x=>x.channel===ch);return {enabled:!!r?.enabled&&!r.opted_out_at,optedOut:!!r?.opted_out_at};};
+ return {email:one("email"),whatsapp:one("whatsapp")};
+}
+// Canales aprobados por paciente, registrados por recepción. El motor de envío solo usa canales con preferencia activa y consentimiento.
+// Nunca se reactiva un canal del que el propio paciente se dio de baja.
+async function setPatientChannels(c:PoolClient,id:number,wanted:("email"|"whatsapp")[]){
+ const current=await patientChannels(c,id);
+ for(const ch of ["email","whatsapp"] as const){
+  const enable=wanted.includes(ch);
+  if(enable===current[ch].enabled)continue;
+  if(enable&&current[ch].optedOut)fail("CHANNEL_OPTED_OUT",422);
+  const consent=(await c.query("INSERT INTO consent_records(user_id,purpose,channel,policy_version,action,source) VALUES($1,'appointment_notifications',$2,'staff-recorded-v1',$3,'admin:patient-edit') RETURNING id",[id,ch,enable?"grant":"withdraw"])).rows[0].id;
+  await c.query("INSERT INTO patient_contact_preferences(user_id,channel,enabled,consent_record_id) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,channel) DO UPDATE SET enabled=EXCLUDED.enabled,consent_record_id=EXCLUDED.consent_record_id,updated_at=clock_timestamp()",[id,ch,enable,consent]);
+  if(!enable)await c.query("UPDATE notifications SET status='skipped',terminal_at=clock_timestamp(),terminal_reason='patient_preference' WHERE patient_id=$1 AND channel=$2 AND status IN ('pending','failed')",[id,ch]);
+ }
+}
+async function pendingCount(c:PoolClient,id:number){return Number((await c.query("SELECT count(*) AS n FROM appointments WHERE patient_id=$1 AND status='confirmed' AND ends_at>clock_timestamp()",[id])).rows[0].n);}
+// "Eliminar" borra los datos personales y oculta al paciente. La fila y sus citas pasadas se conservan anonimizadas:
+// citas, eventos y auditoría referencian al usuario y citas_app no tiene DELETE sobre users ni appointments.
+export async function removePatient(pool:Pool,actor:Actor,id:number,expected:number){
+ admin(actor);z.number().int().positive().parse(id);return transaction(pool,async c=>{
+  const old=(await c.query("SELECT role,profile_version,email FROM users WHERE id=$1 FOR UPDATE",[id])).rows[0];
+  if(!old||old.role!=="patient"||String(old.email).endsWith("@eliminado.invalid"))fail("NOT_FOUND",404);match(old.profile_version,expected);
+  if(await pendingCount(c,id))fail("PATIENT_HAS_PENDING_APPOINTMENTS",409);
+  const email=`eliminado-${id}@eliminado.invalid`;
+  await c.query('DELETE FROM sessions WHERE "userId"=$1',[id]);
+  await c.query('DELETE FROM accounts WHERE "userId"=$1',[id]);
+  await c.query("DELETE FROM verification_token WHERE identifier=$1",[old.email]);
+  await c.query("UPDATE patient_contact_preferences SET enabled=false,updated_at=clock_timestamp() WHERE user_id=$1",[id]);
+  await c.query(`UPDATE notifications SET status='cancelled',cancel_requested_at=clock_timestamp(),terminal_at=clock_timestamp(),terminal_reason='patient_deleted',updated_at=clock_timestamp()
+   WHERE patient_id=$1 AND status IN ('pending','failed')`,[id]);
+  await c.query("UPDATE appointments SET patient_name='Paciente eliminado',email_snapshot=$2,phone_snapshot='',patient_notes=NULL,updated_at=clock_timestamp() WHERE patient_id=$1",[id,email]);
+  await c.query('UPDATE users SET name=\'Paciente eliminado\',email=$2,"emailVerified"=NULL,image=NULL,phone_e164=NULL,active=false,profile_version=profile_version+1 WHERE id=$1',[id,email]);
+  await repo.audit(c,actor.id,"patient.deleted",String(id),"patient");
+ });
 }
 export async function savePatient(pool:Pool,actor:Actor,input:unknown,id?:number,expected?:number){
  admin(actor);const v=patientInput.parse(input);return transaction(pool,async c=>{
@@ -104,6 +143,7 @@ export async function savePatient(pool:Pool,actor:Actor,input:unknown,id?:number
    if(existing)return {id:existing.id,reused:true};
    id=(await c.query("INSERT INTO users(name,email,phone_e164,timezone,active) VALUES($1,$2,$3,$4,$5) RETURNING id",[v.name,v.email,v.phoneE164,v.timezone,v.active])).rows[0].id;
   }
+  if(v.channels)await setPatientChannels(c,id!,v.channels);
   await repo.audit(c,actor.id,"patient.saved",String(id),"patient");return {id,reused:false};
  });
 }

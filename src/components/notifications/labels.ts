@@ -15,5 +15,5 @@ export const reasonLabels: Record<string, string> = {
 };
 export function dateLabel(value: string | null) {
   if (!value) return "—";
-  return new Intl.DateTimeFormat("es-ES", {dateStyle: "short", timeStyle: "medium", timeZone: "UTC"}).format(new Date(value)) + " UTC";
+  return new Intl.DateTimeFormat("es-ES", {day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Europe/Madrid"}).format(new Date(value));
 }

@@ -29,7 +29,7 @@ export function dateSpan(from:string,to:string){return Temporal.PlainDate.from(f
 export function dayOfWeek(date:string){return Temporal.PlainDate.from(date).dayOfWeek%7;}
 export function label(start:Date,zone:string){
  const d=new TZDate(start,zone);
- return new Intl.DateTimeFormat("es-ES",{timeZone:zone,dateStyle:"medium",timeStyle:"long",hour12:false}).format(d);
+ return new Intl.DateTimeFormat("es-ES",{timeZone:zone,weekday:"short",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",hour12:false}).format(d);
 }
 export function expandRule(date:string,start:string,end:string,duration:number,zone:string){
  const open=boundary(date,start,zone),close=boundary(date,end,zone,true);

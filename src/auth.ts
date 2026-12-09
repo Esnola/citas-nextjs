@@ -6,7 +6,7 @@ import { env } from "@/server/env";
 import { db } from "@/server/db";
 import { identityAdapter } from "@/server/identity/adapter";
 import { authId, isAdminEmail, normalizeEmail } from "@/server/identity/policy";
-import { sendAuthMessage } from "@/server/identity/mail";
+import { authSmtpOptions, sendAuthMessage } from "@/server/identity/mail";
 export const { handlers, auth, signIn, signOut } = NextAuth(() => {
   const e = env();
   return {
@@ -18,13 +18,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => {
     providers:[Nodemailer({
       id:"nodemailer",name:"Correo electrónico",maxAge:24*60*60,
       from:e.SMTP_FROM || "auth@disabled.invalid",
-      server:{host:e.SMTP_HOST,port:e.SMTP_PORT,secure:e.SMTP_SECURE,requireTLS:!e.SMTP_SECURE,auth:{user:e.SMTP_USER,pass:e.SMTP_PASSWORD},tls:{rejectUnauthorized:true}},
+      server:authSmtpOptions(e),
       normalizeIdentifier:normalizeEmail,
       // Even direct invocations cannot send when transport is disabled.
       async sendVerificationRequest({identifier,url}) {
         if(!e.AUTH_EMAIL_ENABLED) throw new Error("Email authentication disabled");
-        await sendAuthMessage({host:e.SMTP_HOST,port:e.SMTP_PORT,secure:e.SMTP_SECURE,requireTLS:!e.SMTP_SECURE,
-          auth:{user:e.SMTP_USER,pass:e.SMTP_PASSWORD},tls:{rejectUnauthorized:true}},e.SMTP_FROM,identifier,url);
+        await sendAuthMessage(authSmtpOptions(e),e.SMTP_FROM,identifier,url);
       },
     })],
     events:{
