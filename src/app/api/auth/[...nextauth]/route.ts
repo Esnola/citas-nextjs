@@ -4,16 +4,18 @@ import { env } from "@/server/env";
 import { db } from "@/server/db";
 import { allowedOrigin,normalizeEmail } from "@/server/identity/policy";
 import { consumeMagicLinkQuota } from "@/server/identity/rate-limit";
+// Behind the reverse proxy, request.url carries the server bind address; the public host is the Host header.
+function requestHost(request: NextRequest){return request.headers.get("host") ?? new URL(request.url).host;}
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
-  if (new URL(request.url).host !== new URL(env().AUTH_URL).host) return new Response(null,{status:403});
+  if (requestHost(request) !== new URL(env().AUTH_URL).host) return new Response(null,{status:403});
   if (!/^\/api\/auth\/[a-z-]+(?:\/[a-z-]+)?$/.test(new URL(request.url).pathname)) return new Response(null,{status:400});
   return handlers.GET(request);
 }
 export async function POST(request: NextRequest) {
   const e = env();
-  if (new URL(request.url).host !== new URL(e.AUTH_URL).host || !allowedOrigin(request,e.AUTH_URL)) return Response.json({error:{code:"INVALID_ORIGIN",message:"Origen no permitido."}},{status:403});
+  if (requestHost(request) !== new URL(e.AUTH_URL).host || !allowedOrigin(request,e.AUTH_URL)) return Response.json({error:{code:"INVALID_ORIGIN",message:"Origen no permitido."}},{status:403});
   const path = new URL(request.url).pathname;
   if (!/^\/api\/auth\/[a-z-]+(?:\/[a-z-]+)?$/.test(path)) return new Response(null,{status:400});
   if (Number(request.headers.get("content-length") ?? 0) > 4096) return new Response(null,{status:413});
