@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 const config:NextConfig={
   distDir:process.env.NEXT_TEST_DIST_DIR ?? ".next",
+  // Explicit deploy-only opt-out; normal builds keep TypeScript validation.
+  typescript:{ignoreBuildErrors:process.env.CITAS_DEPLOY_SKIP_TYPECHECK === "true"},
   devIndicators:false,
   poweredByHeader:false,
   logging:{incomingRequests:false},

@@ -155,3 +155,74 @@ restauración: mismo comando con `--restore`, exclusivamente a base vacía disti
 `*_restore_test`. Credenciales por entorno seguro, passphrase en fichero0600.
 Código verificable no equivale a activación productiva: SMTP Auth, Wawp/n8n,
 ingress protegido, destinos/textos/privacidad aprobados y demo real siguen gates.
+
+## Despliegue nativo en Oracle (sin Docker para la app)
+
+El código base del primer despliegue es `ba45af1`. PostgreSQL **16.16** existente
+(cumple 15+) escucha solo en `127.0.0.1:5432`; `citas_migrator` aplica migraciones,
+`citas_app` solo tiene permisos DML explícitos (sin CREATE/TEMP/DDL). Preparación inicial:
+`ENV_FILE=/etc/citas/citas.env pnpm db:setup` como DBA local, después
+`pnpm db:migrate && pnpm db:seed`. Usar solo ese seed mínimo, nunca `db:seed:demo`.
+`ADMIN_EMAILS=esnola@gmail.com` concede admin **al verificar el primer acceso**;
+no crea una sesión ni verifica un usuario por adelantado.
+
+- Código: `/srv/citas`, propietario y usuario systemd sin privilegios `citas`.
+- Node 22.23.5 y pnpm 12.26.0: `/opt/citas-node/bin`; unidad `citas.service`.
+- Entorno fuera del repositorio: `/etc/citas/citas.env`, propietario `citas`, modo **600**.
+  Generar secretos en el servidor con `openssl rand`, nunca imprimirlos ni versionarlos.
+- `AUTH_URL=https://citas.juanjota.eu`, `NODE_ENV=production`,
+  `NOTIFICATIONS_ENABLED=false`. No activar workflows de n8n al desplegar.
+- Puerto de app **3102**, escucha IPv4 para el puente de n8n. La cadena firewall
+  `CITAS_APP` permite solo loopback y el puente/red de n8n; el resto se rechaza.
+  Adaptar la regla si se recrea esa red Docker. Caddy es la única entrada pública.
+  Caddy sustituye `X-Real-IP` y `X-Forwarded-Proto`; solo entonces `TRUST_PROXY=true`.
+- Mailpit binario dedicado: `citas-mailpit.service`, SMTP STARTTLS
+  `127.0.0.1:1125`, UI `127.0.0.1:8125`, sin relay/forward configurado.
+  El SMTP de producción mantiene TLS y validación de certificado: certificado local
+  con SAN `127.0.0.1` y confianza limitada a `NODE_EXTRA_CA_CERTS=/etc/citas/mailpit.crt`.
+  No desactivar `rejectUnauthorized`. No cambia el Mailpit compartido en 1025/8025.
+  Abrir UI solo mediante túnel: `ssh -L 8125:127.0.0.1:8125 ubuntu@129.151.232.204`,
+  después `http://localhost:8125`. Los enlaces de acceso llegan **al sink**, no al buzón real.
+- En `/home/ubuntu/apps/n8n/citas.env`, `CITAS_INTERNAL_BASE_URL=https://citas.juanjota.eu`;
+  `extra_hosts` en Compose resuelve ese nombre a `172.19.0.1` (gateway del host).
+  Esto mantiene TLS válido y el gate HTTPS del workflow; no depende del DNS dentro
+  del contenedor. Comprobar desde n8n y recrearlo para aplicar cambios de entorno.
+  Copiar los dos secretos HMAC al entorno de la app **en el servidor**, sin mostrarlos.
+  Retirar la ruta antigua del túnel de `n8n.juanjota.eu` solo tras comprobar el nuevo destino.
+- Caddy: añadir el sitio y el host a la lista del endpoint `ask` en 127.0.0.1:5555.
+  Copia fechada de cada fichero antes de editar; `caddy validate` antes de recargar.
+  El A público debe ser **129.151.232.204**. Durante el despliegue pasó de
+  46.224.104.227 a ese destino; Caddy obtuvo certificado de Let’s Encrypt y
+  HTTPS devolvió 200. Revalidar DNS/certificado en futuras operaciones.
+
+### Actualizar código
+
+La identidad Git del servidor necesita una **deploy key de solo lectura** autorizada
+para este repositorio. Nunca poner tokens en `.git/config`, scripts o ficheros env.
+El primer despliegue puede transferirse desde un checkout autenticado por la integración;
+eso no concede acceso a futuros `git pull`. Si GitHub rechaza la creación de la key,
+un administrador debe añadir la clave pública del servidor en Settings → Deploy keys.
+Verificar la huella SSH de GitHub por un canal de confianza antes del primer pull.
+
+Con el script ya integrado en la rama a desplegar, ejecutar:
+
+```sh
+sudo -u citas bash /srv/citas/scripts/deploy.sh
+```
+
+`deploy.sh` exige árbol limpio, rama `main` (o `DEPLOY_BRANCH` explícita) y entorno
+privado 600. Hace `git pull --ff-only`, para el servicio, instala las devDependencies
+necesarias para compilar, migra, compila y reinicia. Es una **ventana de mantenimiento**:
+si falla la instalación, migración o build deja el servicio parado, sin rollback
+automático de esquema; nunca migra mientras la app está atendiendo peticiones.
+No ejecuta seed en cada despliegue, tests, lint ni typecheck. El flag explícito
+`CITAS_DEPLOY_SKIP_TYPECHECK=true` omite también el chequeo TypeScript interno de Next;
+los builds normales siguen comprobando tipos. Esto es una excepción solicitada, no
+una afirmación de código validado.
+
+El usuario `citas` solo necesita sudo sin contraseña para estos comandos exactos:
+`/usr/bin/systemctl stop citas.service`, `restart citas.service` e `is-active citas.service`.
+No conceder sudo general. Guardar copia fechada antes de editar la unidad o el entorno.
+Verificar después `systemctl is-active citas`, `curl -H 'Host: citas.juanjota.eu'
+http://127.0.0.1:3102/api/health`, acceso desde n8n y los sitios existentes.
+Un HTTP 200 de salud no prueba login, reserva ni entrega de mensajes.
