@@ -28,12 +28,12 @@ set +a
 # Detect missing GitHub deploy-key access before changing dependencies/schema or stopping the app.
 # Remote must use a read-only deploy key, never an embedded token.
 git pull --ff-only origin "$BRANCH"
-pnpm install --frozen-lockfile --prod=false
-pnpm db:migrate
-# Building in place changes .next. Stop first to avoid serving half-written assets.
+# Stop before dependency/schema changes and the in-place .next build.
 # Failure deliberately leaves the service stopped; do not restore old code over a new schema.
 sudo -n /usr/bin/systemctl stop "$SERVICE"
-printf '%s\n' 'Building in a maintenance window; failure leaves citas stopped. No tests, lint or typecheck are run.'
+printf '%s\n' 'Maintenance window started; install/migration/build failure leaves citas stopped. No tests, lint or typecheck are run.'
+pnpm install --frozen-lockfile --prod=false
+pnpm db:migrate
 CITAS_DEPLOY_SKIP_TYPECHECK=true pnpm build
 sudo -n /usr/bin/systemctl restart "$SERVICE"
 sudo -n /usr/bin/systemctl is-active "$SERVICE"

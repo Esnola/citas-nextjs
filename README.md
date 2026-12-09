@@ -211,9 +211,10 @@ sudo -u citas bash /srv/citas/scripts/deploy.sh
 ```
 
 `deploy.sh` exige árbol limpio, rama `main` (o `DEPLOY_BRANCH` explícita) y entorno
-privado 600. Hace `git pull --ff-only`, instalación con devDependencies necesarias para
-compilar, migración, parada breve, build y restart. Es una **ventana de mantenimiento**:
-si falla el build deja el servicio parado, sin un rollback automático de esquema.
+privado 600. Hace `git pull --ff-only`, para el servicio, instala las devDependencies
+necesarias para compilar, migra, compila y reinicia. Es una **ventana de mantenimiento**:
+si falla la instalación, migración o build deja el servicio parado, sin rollback
+automático de esquema; nunca migra mientras la app está atendiendo peticiones.
 No ejecuta seed en cada despliegue, tests, lint ni typecheck. El flag explícito
 `CITAS_DEPLOY_SKIP_TYPECHECK=true` omite también el chequeo TypeScript interno de Next;
 los builds normales siguen comprobando tipos. Esto es una excepción solicitada, no
