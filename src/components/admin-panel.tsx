@@ -15,6 +15,7 @@ type Contact={id?:string;name:string;channel:"email"|"whatsapp";normalizedValue:
 type Settings={version:number;clinicName:string;clinicAddress:string;clinicPhone:string|null;timezone:string;durationMinutes:number;minNoticeMinutes:number;maxHorizonDays:number;cancellationWindowHours:number;reminderOffsetsMinutes:number[];emailEnabled:boolean;whatsappEnabled:boolean;bookingEnabled:boolean;contacts:Contact[]};
 type Agenda={timezone:string;appointments:Appointment[];blocks:Block[];hours:{resourceId:string;startsAt:string;endsAt:string}[];truncated:boolean};
 type PatientChannels=Record<"email"|"whatsapp",{enabled:boolean;optedOut:boolean}>;
+const patientOrderKey="citas:admin:patient-order";
 const noChannels:PatientChannels={email:{enabled:false,optedOut:false},whatsapp:{enabled:false,optedOut:false}};
 const emptyAgenda:Agenda={timezone:"Europe/Madrid",appointments:[],blocks:[],hours:[],truncated:false};
 async function request(path:string,method="GET",body?:unknown,version?:number,signal?:AbortSignal){
@@ -39,7 +40,32 @@ export function AdminPanel(){
  const [rules,setRules]=useState<Rule[]>([]),[ruleResource,setRuleResource]=useState<Resource|null>(null);
  const [patients,setPatients]=useState<Patient[]>([]),[patient,setPatient]=useState<Patient|null>(null),[history,setHistory]=useState<Appointment[]>([]),[patientQ,setPatientQ]=useState(""),[patientCursor,setPatientCursor]=useState<string|null>(null),[historyCursor,setHistoryCursor]=useState<string|null>(null),[patientOpen,setPatientOpen]=useState(false),[patientPending,setPatientPending]=useState(0),[patientChannels,setPatientChannels]=useState<PatientChannels>(noChannels);
  const [patientLoading,setPatientLoading]=useState(false);
+ const [patientOrder,setPatientOrder]=useState<number[]>([]);
+ const [draggedPatient,setDraggedPatient]=useState<number|null>(null),[patientOrderMessage,setPatientOrderMessage]=useState("");
  const patientRequest=useRef(0);
+ useEffect(()=>{
+  try{
+   const stored:unknown=JSON.parse(localStorage.getItem(patientOrderKey)??"[]");
+   if(Array.isArray(stored))setPatientOrder([...new Set(stored.filter((id):id is number=>typeof id==="number"&&Number.isSafeInteger(id)&&id>0))]);
+  }catch{/* Storage may be unavailable; ordering still works for this session. */}
+ },[]);
+ const patientRanks=new Map(patientOrder.map((id,index)=>[id,index]));
+ const orderedPatients=[...patients].sort((a,b)=>(patientRanks.get(a.id)??Infinity)-(patientRanks.get(b.id)??Infinity));
+ function movePatient(sourceId:number,targetId:number){
+  if(sourceId===targetId||patientLoading)return;
+  const visibleIds=orderedPatients.map(p=>p.id),from=visibleIds.indexOf(sourceId),to=visibleIds.indexOf(targetId);
+  if(from<0||to<0)return;
+  const fullOrder=[...new Set([...patientOrder,...visibleIds])],visibleSet=new Set(visibleIds);
+  visibleIds.splice(from,1);visibleIds.splice(to,0,sourceId);
+  let index=0;
+  // Only replace visible slots: filtered-out patients keep their positions.
+  const next=fullOrder.map(id=>visibleSet.has(id)?visibleIds[index++]:id);
+  setPatientOrder(next);
+  try{
+   localStorage.setItem(patientOrderKey,JSON.stringify(next));
+   setPatientOrderMessage(`Orden guardado en este navegador. Posición ${to+1} de ${visibleIds.length}.`);
+  }catch{setPatientOrderMessage("Orden actualizado, pero no se pudo guardar en este navegador.");}
+ }
  const zone=settings?.timezone??agenda.timezone;
  const range=useCallback(()=>{
   const from=Temporal.PlainDate.from(date).toZonedDateTime({timeZone:zone,plainTime:"00:00"});
@@ -128,7 +154,18 @@ export function AdminPanel(){
    <div className="patient-search"><label htmlFor="patient-search">Buscar paciente</label><div className="patient-search-input"><input id="patient-search" value={patientQ} onChange={e=>setPatientQ(e.target.value)} placeholder="Nombre, correo o teléfono" maxLength={100}/>{patientQ&&<button type="button" aria-label="Limpiar filtro de pacientes" onClick={()=>setPatientQ("")}>×</button>}</div></div>
    <Button variant="secondary" onClick={()=>{setPatient(null);setPatientChannels(noChannels);setHistory([]);setHistoryCursor(null);setError("");setPatientOpen(true);}}>Nuevo paciente</Button>
    </div><p className="muted" role="status" aria-live="polite">{patientLoading?"Filtrando pacientes…":""}</p>
-   <ul className="patient-list" aria-busy={patientLoading}>{patients.map(p=><li key={p.id}><strong>{p.name}</strong><p>#{p.id} · {p.email} · {p.phoneE164} · {p.active?"activo":"inactivo"}</p><Button variant="secondary" aria-label={`Editar paciente ${p.name}`} onClick={()=>void run(async()=>{await openPatient(p.id);setPatientOpen(true);setMessage(" ");})}>Editar</Button></li>)}</ul>{!patientLoading&&!patients.length&&<p>No se han encontrado pacientes.</p>}{patientCursor&&<Button disabled={busy||patientLoading} onClick={()=>void run(()=>loadPatients(patientCursor))}>Siguiente página de pacientes</Button>}
+   <p id="patient-order-help" className="muted">Arrastra las tarjetas o usa Anterior y Siguiente para ordenarlas. El orden solo se guarda en este navegador.</p>
+   <p className="muted" role="status" aria-live="polite">{patientOrderMessage}</p>
+   <ul className="patient-list" aria-busy={patientLoading} aria-describedby="patient-order-help">{orderedPatients.map((p,index)=><li key={p.id} draggable={!patientLoading} className={draggedPatient===p.id?"patient-dragging":undefined}
+    onDragStart={e=>{setDraggedPatient(p.id);e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",String(p.id));}}
+    onDragEnd={()=>setDraggedPatient(null)}
+    onDragOver={e=>{if(draggedPatient!==null&&!patientLoading){e.preventDefault();e.dataTransfer.dropEffect="move";}}}
+    onDrop={e=>{e.preventDefault();if(draggedPatient!==null)movePatient(draggedPatient,p.id);setDraggedPatient(null);}}>
+    <strong>{p.name}</strong><p>#{p.id} · {p.email} · {p.phoneE164} · {p.active?"activo":"inactivo"}</p>
+    <div className="patient-card-actions"><Button variant="secondary" aria-label={`Editar paciente ${p.name}`} onClick={()=>void run(async()=>{await openPatient(p.id);setPatientOpen(true);setMessage(" ");})}>Editar</Button>
+     <Button type="button" variant="secondary" disabled={patientLoading||index===0} aria-label={`Mover a ${p.name} a la posición anterior`} onClick={()=>movePatient(p.id,orderedPatients[index-1].id)}>Anterior</Button>
+     <Button type="button" variant="secondary" disabled={patientLoading||index===orderedPatients.length-1} aria-label={`Mover a ${p.name} a la posición siguiente`} onClick={()=>movePatient(p.id,orderedPatients[index+1].id)}>Siguiente</Button></div>
+   </li>)}</ul>{!patientLoading&&!patients.length&&<p>No se han encontrado pacientes.</p>}{patientCursor&&<Button disabled={busy||patientLoading} onClick={()=>void run(()=>loadPatients(patientCursor))}>Siguiente página de pacientes</Button>}
    {patientOpen&&<Modal title={patient?"Editar paciente":"Alta de paciente"} onClose={()=>{setPatientOpen(false);setError("");}}>
     <form key={patient?.id??"new"} className="booking-panel" onSubmit={submit(async d=>{await request("patients"+(patient?"/"+patient.id:""),patient?"PUT":"POST",{name:text(d,"name"),email:text(d,"email"),phoneE164:text(d,"phone"),timezone:patient?.timezone??zone,active:d.has("active"),channels:d.getAll("channels")},patient?.version);await loadPatients();setPatientOpen(false);setMessage("Paciente guardado.");})}><h2>{patient?"Editar paciente":"Alta de paciente"}</h2><Field label="Nombre"><input name="name" defaultValue={patient?.name??""} required maxLength={100} autoFocus/></Field><Field label="Correo (cambiar exige verificación)"><input name="email" type="email" defaultValue={patient?.email??""} readOnly={!!patient} required/></Field><Field label="Teléfono E.164"><input name="phone" type="tel" defaultValue={patient?.phoneE164??""} required/></Field><fieldset><legend>Canales de aviso aprobados</legend>{(["email","whatsapp"] as const).map(ch=><label className="check" key={ch}><input name="channels" value={ch} type="checkbox" defaultChecked={patientChannels[ch].enabled} disabled={patientChannels[ch].optedOut}/>{ch==="email"?"Correo electrónico":"WhatsApp"}{patientChannels[ch].optedOut?" (el paciente se dio de baja de este canal)":""}</label>)}<p className="muted">Solo se envían avisos por los canales marcados.</p></fieldset><label className="check"><input name="active" type="checkbox" defaultChecked={patient?.active??true}/>Paciente activo (desactivar revoca sus sesiones, no cancela sus citas)</label>
      {error&&<p role="alert" className="form-message">{error}</p>}
