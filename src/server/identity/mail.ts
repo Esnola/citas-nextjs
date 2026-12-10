@@ -1,12 +1,12 @@
 import "server-only";
 import { createTransport } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
-import { isLocalDevSmtp } from "@/server/env-schema";
-type SmtpEnv={NODE_ENV:string;SMTP_HOST:string;SMTP_PORT:number;SMTP_SECURE:boolean;SMTP_USER:string;SMTP_PASSWORD:string};
-// Local development catcher (Mailpit on localhost, never production): plain SMTP, auth optional.
+import { isLocalDevSmtp, isInsecureLocalSmtp } from "@/server/env-schema";
+type SmtpEnv={NODE_ENV:string;SMTP_HOST:string;SMTP_PORT:number;SMTP_SECURE:boolean;SMTP_ALLOW_INSECURE_LOCAL:boolean;SMTP_USER:string;SMTP_PASSWORD:string};
+// Development catcher, or explicit 127.0.0.1/localhost-only opt-in: plain SMTP, auth optional.
 // Any other host keeps mandatory TLS with certificate verification.
 export function authSmtpOptions(e:SmtpEnv):SMTPTransport.Options{
-  if(isLocalDevSmtp(e.SMTP_HOST,e.NODE_ENV)) return {host:e.SMTP_HOST,port:e.SMTP_PORT,secure:false,ignoreTLS:true,
+  if(isLocalDevSmtp(e.SMTP_HOST,e.NODE_ENV) || isInsecureLocalSmtp(e.SMTP_HOST,e.SMTP_ALLOW_INSECURE_LOCAL)) return {host:e.SMTP_HOST,port:e.SMTP_PORT,secure:false,ignoreTLS:true,
     ...(e.SMTP_USER?{auth:{user:e.SMTP_USER,pass:e.SMTP_PASSWORD}}:{})};
   return {host:e.SMTP_HOST,port:e.SMTP_PORT,secure:e.SMTP_SECURE,requireTLS:!e.SMTP_SECURE,
     auth:{user:e.SMTP_USER,pass:e.SMTP_PASSWORD},tls:{rejectUnauthorized:true}};
