@@ -52,3 +52,10 @@
 .threadPlaceholder{min-height:16rem}
 @media(max-width:900px){.editorLayout,.conversationLayout{grid-template-columns:minmax(0,1fr)}.preview{position:static}.conversationList{max-height:24rem}.messages{max-height:none}.threadPlaceholder{min-height:0}}
 @media(max-width:480px){.toolbar{align-items:stretch;flex-direction:column}.toolbar :global(.actions){margin:.5rem 0}.messages li{max-width:100%}.preview>.messageBody{padding:1rem}}
+
+/* Rounded, bordered management surfaces from the citaswawp reference. */
+.preview>.messageBody{border:1px solid var(--secondary);border-radius:1rem}
+.conversationList{border-radius:0 0 1.5rem 1.5rem}
+.conversationList li{border-top-width:1px}
+.messages li{border:1px solid var(--secondary);border-radius:1rem}
+.messages li[data-direction=outbound]{border-color:rgb(52 211 153 / .25);background:rgb(16 185 129 / .1)}
