@@ -63,3 +63,13 @@ y uno o más tramos. Horas `HH:mm` explícitas de 24 h, sin depender del formato
 Estados: carga, vacío/no configurado, cerrado, edición, error, conflicto,
 confirmación de unificación si procede y guardado. Sin revisión visual ni
 capturas por orden de no arrancar ni probar la aplicación.
+
+## Kit — hora 24 h (Fase 8b, NO PROBADO)
+
+`ui/TimeInput` comparte un único valor `HH:mm` entre desplegable de hora 00–23,
+minutos de cinco en cinco (00–55) y campo de escritura manual (00–59).
+Un minuto escrito que no sea múltiplo de cinco se conserva como opción puntual,
+sin redondeo silencioso. Controles con etiquetas y foco existentes; misma paleta,
+tipografía y estados nativos deshabilitado/requerido/inválido.
+Se usa para apertura y cierre de todos los tramos del horario laborable.
+Sin cambios de API, validación servidor, BD ni citas. NO PROBADO; sin capturas.

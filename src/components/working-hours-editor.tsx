@@ -1,13 +1,13 @@
 "use client";
 import { useCallback,useEffect,useState,type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { TimeInput,timeInputPattern } from "@/components/ui/time-input";
 
 type Span={startTime:string;endTime:string};
 type Day={weekday:number;open:boolean;spans:Span[]};
 type Rule=Span&{weekday:number;active:boolean};
 type Schedule={version:string;rules:Rule[];mixed:boolean;timezone:string;canEdit:boolean;enabled:boolean};
 const weekdays=[{weekday:1,label:"Lunes"},{weekday:2,label:"Martes"},{weekday:3,label:"Miércoles"},{weekday:4,label:"Jueves"},{weekday:5,label:"Viernes"},{weekday:6,label:"Sábado"},{weekday:0,label:"Domingo"}];
-const timePattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]";
 async function request(method:string,body?:unknown,version?:string,signal?:AbortSignal){
  const response=await fetch("/api/v1/admin/working-hours",{method,signal,cache:"no-store",
   headers:{"Content-Type":"application/json",...(version?{"If-Match":`"${version}"`}:{})},
@@ -43,11 +43,11 @@ export function WorkingHoursEditor({onSaved}:{onSaved?:()=>void}){
   const rules:Rule[]=[];
   for(const day of days.filter(d=>d.open)){
    const spans=[...day.spans].sort((a,b)=>a.startTime.localeCompare(b.startTime));
-   if(!spans.length||spans.some(s=>!new RegExp("^"+timePattern+"$").test(s.startTime)||!new RegExp("^"+timePattern+"$").test(s.endTime)||s.startTime>=s.endTime)){
-    setError("Cada día abierto necesita al menos un tramo válido en formato 24 h, con apertura anterior al cierre.");return;
+   if(!spans.length||spans.some(s=>!new RegExp("^"+timeInputPattern+"$").test(s.startTime)||!new RegExp("^"+timeInputPattern+"$").test(s.endTime)||s.startTime>=s.endTime)){
+    setError("Cada día abierto necesita al menos un horario válido en formato 24 h, con apertura anterior al cierre.");return;
    }
    if(spans.some((span,index)=>index>0&&spans[index-1].endTime>span.startTime)){
-    setError("Los tramos de un mismo día no pueden solaparse.");return;
+    setError("Los horarios de un mismo día no pueden solaparse.");return;
    }
    rules.push(...spans.map(span=>({...span,weekday:day.weekday,active:true})));
   }
@@ -62,7 +62,7 @@ export function WorkingHoursEditor({onSaved}:{onSaved?:()=>void}){
  }
  return <section className="working-hours" aria-label="Horario laborable" aria-busy={busy}>
   <h3>Horario laborable</h3>
-  <p className="muted">Configura los días abiertos y sus tramos en formato 24 h (HH:mm). Se aplican a las nuevas horas disponibles del calendario; las citas existentes no se modifican.</p>
+  <p className="muted">Configura los días abiertos y sus horas de apertura y cierre. Puedes elegirlas en los desplegables o escribirlas en formato 24 h (HH:mm). Se aplican a las nuevas horas disponibles del calendario; las citas existentes no se modifican.</p>
   {busy&&!schedule&&<p role="status">Cargando horario…</p>}
   <p role="alert" className="form-message">{error}</p>
   <p role="status" aria-live="polite">{message}</p>
@@ -79,13 +79,13 @@ export function WorkingHoursEditor({onSaved}:{onSaved?:()=>void}){
      <label className="check"><input type="checkbox" checked={day.open} aria-label={`${name}: abierto`}
       onChange={e=>update(day.weekday,d=>({...d,open:e.target.checked,spans:d.spans.length?d.spans:[{startTime:"",endTime:""}]}))}/>{day.open?"Abierto":"Cerrado"}</label>
      {day.open?<div className="working-day-spans">{day.spans.map((span,index)=><div className="working-span" key={index}>
-      <label>Apertura<input type="text" aria-label={`${name}, tramo ${index+1}: apertura en formato 24 h`} placeholder="HH:mm" pattern={timePattern} maxLength={5} required value={span.startTime}
-       onChange={e=>update(day.weekday,d=>({...d,spans:d.spans.map((s,i)=>i===index?{...s,startTime:e.target.value}:s)}))}/></label>
-      <label>Cierre<input type="text" aria-label={`${name}, tramo ${index+1}: cierre en formato 24 h`} placeholder="HH:mm" pattern={timePattern} maxLength={5} required value={span.endTime}
-       onChange={e=>update(day.weekday,d=>({...d,spans:d.spans.map((s,i)=>i===index?{...s,endTime:e.target.value}:s)}))}/></label>
-      <Button type="button" variant="secondary" aria-label={`Quitar tramo ${index+1} del ${name.toLowerCase()}`} onClick={()=>update(day.weekday,d=>({...d,open:d.spans.length>1,spans:d.spans.filter((_,i)=>i!==index)}))}>Quitar tramo</Button>
+      <TimeInput label="Apertura" accessibleLabel={`${name}, horario ${index+1}: apertura`} value={span.startTime}
+       onChange={value=>update(day.weekday,d=>({...d,spans:d.spans.map((s,i)=>i===index?{...s,startTime:value}:s)}))}/>
+      <TimeInput label="Cierre" accessibleLabel={`${name}, horario ${index+1}: cierre`} value={span.endTime}
+       onChange={value=>update(day.weekday,d=>({...d,spans:d.spans.map((s,i)=>i===index?{...s,endTime:value}:s)}))}/>
+      <Button type="button" variant="secondary" aria-label={`Quitar horario ${index+1} del ${name.toLowerCase()}`} onClick={()=>update(day.weekday,d=>({...d,open:d.spans.length>1,spans:d.spans.filter((_,i)=>i!==index)}))}>{index===0?"Quitar horario":"Quitar tarde"}</Button>
      </div>)}
-      <Button type="button" variant="secondary" onClick={()=>update(day.weekday,d=>({...d,spans:[...d.spans,{startTime:"",endTime:""}]}))}>Añadir tramo</Button>
+      <Button type="button" variant="secondary" onClick={()=>update(day.weekday,d=>({...d,spans:[...d.spans,{startTime:"",endTime:""}]}))}>Añadir tarde</Button>
      </div>:<p className="muted">No se ofrecen horas este día.</p>}
     </fieldset>;
    })}</div>
