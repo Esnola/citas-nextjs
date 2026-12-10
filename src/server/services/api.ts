@@ -9,6 +9,7 @@ import { BusinessError,fail } from "./errors";
 import type { Actor } from "./scheduling";
 export function json(v:unknown,status=200){return Response.json(v,{status,headers:{"Cache-Control":"private, no-store"}});}
 const messages:Record<string,string>={
+ EMAIL_ALREADY_IN_USE:"Este correo ya pertenece a otra cuenta. Usa un correo diferente.",
  WAWP_NOT_CONFIGURED:"WhatsApp cerrado: configura WAWP_INSTANCE_ID, WAWP_ACCESS_TOKEN y WAWP_WEBHOOK_SECRET (mínimo 48 caracteres) en el servidor.",
  WAWP_WEBHOOK_NOT_CONFIGURED:"El webhook Wawp no tiene un secreto de servidor válido.",
  N8N_WHATSAPP_DISPATCH_DISABLED:"n8n ya no tiene permiso para enviar WhatsApp; usa el transporte directo.",

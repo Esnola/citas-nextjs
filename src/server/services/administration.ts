@@ -12,7 +12,7 @@ import { calendarId } from "./calendar-mirror";
 const uuid=z.uuid(),channel=z.enum(["email","whatsapp"]);
 const name=z.string().trim().min(1).max(100);
 const phone=z.string().refine(v=>!!parsePhoneNumberFromString(v)?.isValid()).transform(v=>parsePhoneNumberFromString(v)!.number);
-export const patientInput=z.strictObject({name,email:z.email().transform(v=>v.trim().toLowerCase()),phoneE164:phone,timezone,active:z.boolean().default(true),channels:z.array(channel).max(2).optional()});
+export const patientInput=z.strictObject({name,email:z.email().max(255).transform(v=>v.trim().toLowerCase()),phoneE164:phone,timezone,active:z.boolean().default(true),channels:z.array(channel).max(2).optional()});
 const resourceInput=z.strictObject({name,active:z.boolean().default(false)});
 const rule=z.strictObject({weekday:z.number().int().min(0).max(6),startTime:z.string().regex(/^\d{2}:\d{2}$/),endTime:z.string().regex(/^\d{2}:\d{2}$/),active:z.boolean()}).refine(v=>v.startTime<v.endTime&&v.endTime<="23:59"&&v.startTime<="23:59"&&Number(v.startTime.slice(3))<60&&Number(v.endTime.slice(3))<60);
 export const rulesInput=z.strictObject({resourceId:uuid,rules:z.array(rule).max(100)}).superRefine((v,ctx)=>{
@@ -132,11 +132,25 @@ export async function removePatient(pool:Pool,actor:Actor,id:number,expected:num
 }
 export async function savePatient(pool:Pool,actor:Actor,input:unknown,id?:number,expected?:number){
  admin(actor);const v=patientInput.parse(input);return transaction(pool,async c=>{
-  if(id){const old=(await c.query("SELECT role,profile_version FROM users WHERE id=$1",[id])).rows[0];if(!old||old.role!=="patient")fail("NOT_FOUND",404);match(old.profile_version,expected!);
-   // Email changes require verified Auth flow; do not retarget another identity.
-   const oldEmail=(await c.query("SELECT email FROM users WHERE id=$1",[id])).rows[0].email;if(oldEmail!==v.email)fail("EMAIL_CHANGE_REQUIRES_VERIFICATION",422);
-   await c.query("UPDATE users SET name=$2,phone_e164=$3,timezone=$4,active=$5,profile_version=profile_version+1 WHERE id=$1",[id,v.name,v.phoneE164,v.timezone,v.active]);
-   if(!v.active)await c.query('DELETE FROM sessions WHERE "userId"=$1',[id]);
+  if(id){const old=(await c.query("SELECT role,profile_version,email FROM users WHERE id=$1 FOR UPDATE",[id])).rows[0];if(!old||old.role!=="patient")fail("NOT_FOUND",404);match(old.profile_version,expected!);
+   const emailChanged=old.email!==v.email;
+   // An authenticated admin may approve the address directly. This does not
+   // bypass patient self-service or the ordinary email-link sign-in flow.
+   try{
+    await c.query(`UPDATE users SET name=$2,phone_e164=$3,timezone=$4,active=$5,email=$6,
+     "emailVerified"=CASE WHEN $7 THEN clock_timestamp() ELSE "emailVerified" END,
+     profile_version=profile_version+1 WHERE id=$1`,[id,v.name,v.phoneE164,v.timezone,v.active,v.email,emailChanged]);
+   }catch(error){
+    // The DB unique constraint is authoritative, including concurrent changes.
+    if(error&&typeof error==="object"&&"code" in error&&error.code==="23505"&&
+     "constraint" in error&&error.constraint==="users_email_key")fail("EMAIL_ALREADY_IN_USE",409);
+    throw error;
+   }
+   if(!v.active||emailChanged)await c.query('DELETE FROM sessions WHERE "userId"=$1',[id]);
+   if(emailChanged){
+    await c.query("DELETE FROM verification_token WHERE identifier=ANY($1::text[])",[[old.email,v.email]]);
+    await repo.audit(c,actor.id,"patient.email_changed_by_admin",String(id),"patient");
+   }
   }else{
    const existing=(await c.query("SELECT id FROM users WHERE email=$1",[v.email])).rows[0];
    if(existing)return {id:existing.id,reused:true};
