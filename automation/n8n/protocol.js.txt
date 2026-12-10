@@ -63,6 +63,7 @@ function protocol(crypto) {
       clinic_notice: ['Aviso de agenda', 'Se ha actualizado la agenda de la clínica.'],
       daily_digest: ['Resumen diario', 'Resumen de agenda.'],
       system_alert: ['Alerta del sistema', 'Incidencia operativa.'],
+      conversation_reply: ['Respuesta de la clínica', 'Respuesta administrativa.'],
     };
     if (!Object.hasOwn(templates, body.template)) fail('UNKNOWN_TEMPLATE');
     if (body.template !== body.kind || v.eventKind !== body.kind ||
@@ -74,6 +75,24 @@ function protocol(crypto) {
       templates.clinic_notice[1] = notice[v.eventAction];
     }
     if (v.manageUrl && !/^https:\/\/[^\s<>]+$/.test(v.manageUrl)) fail('INVALID_MANAGEMENT_URL');
+    if (body.rendered !== undefined) {
+      const r = body.rendered;
+      if (!['confirmation','reschedule','cancellation','conversation_reply'].includes(body.kind) ||
+          !r || typeof r !== 'object' || Array.isArray(r) ||
+          Object.keys(r).some(k => !['subject','message','templateVersion','buttons'].includes(k)) ||
+          typeof r.subject !== 'string' || !r.subject || r.subject.length > 120 || /[\r\n<>]/.test(r.subject) ||
+          typeof r.message !== 'string' || !r.message || r.message.length >= 1000 || /[<>\x00-\x08\x0b-\x1f\x7f]|{{|}}/.test(r.message) ||
+          typeof r.templateVersion !== 'string' || !/^[A-Za-z0-9._-]{1,40}$/.test(r.templateVersion) ||
+          !Array.isArray(r.buttons) || r.buttons.length > 3 ||
+          (body.channel !== 'whatsapp' && r.buttons.length)) fail('INVALID_RENDERED_TEMPLATE');
+      for (const b of r.buttons) if (!b || Object.keys(b).some(k => !['label','reply'].includes(k)) ||
+          typeof b.label !== 'string' || !b.label || b.label.length > 40 || /[\r\n<>{}]/.test(b.label) ||
+          typeof b.reply !== 'string' || !b.reply || b.reply.length > 300 || /[<>{}]|https?:\/\/|www\./i.test(b.reply)) fail('INVALID_REPLY_OPTION');
+      const urls = r.message.match(/(?:https?:\/\/|www\.)[^\s]+/gi) || [];
+      if (urls.length > 1 || urls.some(u => !/^https:\/\/[^\s<>@]+$/i.test(u))) fail('INVALID_RENDERED_URL');
+      return { ...body, subject:r.subject, message:r.message, templateVersion:r.templateVersion };
+    }
+    if (body.kind === 'conversation_reply') fail('RENDERED_REPLY_REQUIRED');
     const [subject, intro] = templates[body.template];
     const message = [intro, v.clinicName, v.clinicAddress, v.dateLabel, v.timeLabel, v.timezone,
       v.manageUrl, v.count === undefined ? undefined : `Citas: ${v.count}`].filter(Boolean).join(' ');

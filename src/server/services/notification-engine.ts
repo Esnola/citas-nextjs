@@ -5,11 +5,15 @@ import { z } from "zod";
 import { formatInTimeZone } from "./notification-time";
 import { sign } from "../integrations/hmac";
 import { fail } from "./errors";
+import { env } from "../env";
+import { renderedContentSchema } from "@/lib/message-templates";
+import { conversationSendEligible } from "./conversations";
 import { backoff,classify,correlation,resultInput,variablesSchema } from "./notification-policy";
 
 const notification=z.object({
  id:z.uuid(),appointment_id:z.uuid().nullable(),event_id:z.string().nullable(),kind:z.string(),channel:z.enum(["email","whatsapp"]),recipient:z.string(),
  patient_id:z.number().nullable(),clinic_contact_id:z.uuid().nullable(),template:z.string(),payload:z.unknown(),
+ rendered_content:renderedContentSchema.nullable().optional(),conversation_id:z.uuid().nullable().optional(),
  status:z.string(),claims_count:z.number(),attempts:z.number(),max_attempts:z.number(),dedupe_key:z.string(),
  current_attempt_id:z.uuid().nullable(),lock_token:z.uuid().nullable(),lease_expires_at:z.date().nullable(),
  cancel_requested_at:z.date().nullable(),accepted_at:z.date().nullable(),terminal_at:z.date().nullable(),
@@ -47,6 +51,8 @@ async function eligible(c:PoolClient,n:Notification){
  const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
  if(!settings[n.channel==="email"?"email_enabled":"whatsapp_enabled"])return "channel_disabled";
  if(n.cancel_requested_at)return "appointment_changed";
+ if(["confirmation","reschedule","cancellation"].includes(n.kind) && !env().MESSAGE_TEMPLATES_ENABLED)return "message_templates_gate_closed";
+ if(n.kind==="conversation_reply" && (!n.conversation_id || !await conversationSendEligible(c,n.conversation_id)))return "conversation_reply_not_eligible";
  if(n.patient_id){
   const p=z.object({enabled:z.boolean(),opted_out_at:z.date().nullable()}).optional().parse((await c.query("SELECT enabled,opted_out_at FROM patient_contact_preferences WHERE user_id=$1 AND channel=$2",[n.patient_id,n.channel])).rows[0]);
   if(!p?.enabled||p.opted_out_at)return "consent_withdrawn";
@@ -72,9 +78,13 @@ export async function claim(pool:Pool,enabled=true){
    WHERE s.id=1 AND n.status IN ('pending','failed') AND n.terminal_at IS NULL AND n.cancel_requested_at IS NULL
    AND n.attempts<n.max_attempts AND n.scheduled_for<=clock_timestamp() AND (n.next_attempt_at IS NULL OR n.next_attempt_at<=clock_timestamp())
    AND CASE WHEN n.channel='email' THEN s.email_enabled ELSE s.whatsapp_enabled END
-   ORDER BY n.scheduled_for,n.id LIMIT 25 FOR UPDATE OF n SKIP LOCKED`)).rows);
+   AND (n.kind NOT IN ('confirmation','reschedule','cancellation') OR $1::boolean)
+   AND (n.kind<>'conversation_reply' OR $2::boolean)
+   ORDER BY n.scheduled_for,n.id LIMIT 25 FOR UPDATE OF n SKIP LOCKED`,[env().MESSAGE_TEMPLATES_ENABLED,env().CONVERSATION_REPLIES_ENABLED])).rows);
   const claims=[];
   for(const n of rows){
+   // Do not claim new transports while their independent gates are closed.
+   if(n.kind==="conversation_reply" ? !env().CONVERSATION_REPLIES_ENABLED : ["confirmation","reschedule","cancellation"].includes(n.kind) && !env().MESSAGE_TEMPLATES_ENABLED)continue;
    const id=randomUUID(),token=randomUUID(),number=n.claims_count+1;
    await c.query("INSERT INTO notification_attempts(id,notification_id,attempt_no,lock_token,outcome) VALUES($1,$2,$3,$4,'claimed')",[id,n.id,number,token]);
    const updated=notification.parse((await c.query(`UPDATE notifications SET status='sending',claims_count=$2,current_attempt_id=$3,lock_token=$4,
@@ -168,6 +178,14 @@ export async function result(pool:Pool,id:string,input:unknown,hash:string){
    await releaseRecipient(c,a.id);
    if(!retry&&outcome.state!=="skipped")await incident(c,n,outcome.code??"failed");
   }
+  // A provider read may beat its result callback. Merge only the exact external
+  // identity in the same conversation; never bind by phone/time/body alone.
+  if(outcome.state==="accepted" && v.externalMessageId && n.conversation_id) await c.query(`DELETE FROM conversation_messages m
+    WHERE m.external_message_id=$2 AND m.notification_id IS NULL AND m.conversation_id=$3 AND m.direction='outbound'
+    AND EXISTS(SELECT 1 FROM conversation_messages own WHERE own.notification_id=$1)`,[id,v.externalMessageId,n.conversation_id]);
+  if(current || outcome.state==="accepted") await c.query(`UPDATE conversation_messages SET
+    status=CASE WHEN $2='accepted' THEN 'accepted' WHEN status='accepted' THEN status ELSE $2 END,
+    external_message_id=COALESCE(external_message_id,$3) WHERE notification_id=$1`,[id,outcome.state,v.externalMessageId??null]);
   return {processed:true};
  }));
 }
@@ -227,7 +245,8 @@ export async function dispatch(pool:Pool,config:TransportConfig,fetcher:typeof f
    const c=await pool.connect();let variables;try{variables=await dispatchVariables(c,n,config.appUrl);}finally{c.release();}
    const eventId=randomUUID();
    const payload={eventId,notificationId:n.id,attemptId:n.current_attempt_id,attemptNo:n.claims_count,lockToken:n.lock_token,
-    expiresAt:n.lease_expires_at!.toISOString(),dedupeKey:n.dedupe_key,channel:n.channel,recipient:n.recipient,kind:n.kind,template:n.template,variables};
+    expiresAt:n.lease_expires_at!.toISOString(),dedupeKey:n.dedupe_key,channel:n.channel,recipient:n.recipient,kind:n.kind,template:n.template,variables,
+    ...(n.rendered_content?{rendered:n.rendered_content}:{})};
    const raw=JSON.stringify(payload);
    // A webhook HTTP timeout/error never proves whether n8n authorized the send.
    // Do not mutate state here: sweep distinguishes pre-permit from post-permit.

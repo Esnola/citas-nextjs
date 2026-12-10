@@ -6,7 +6,7 @@ import { fail } from "./errors";
 import type { Actor } from "./scheduling";
 
 const statuses = ["pending", "sending", "accepted", "failed", "unknown", "cancelled", "skipped"] as const;
-const kinds = ["confirmation", "reminder", "cancellation", "reschedule", "clinic_notice", "daily_digest", "system_alert"] as const;
+const kinds = ["confirmation", "reminder", "cancellation", "reschedule", "clinic_notice", "daily_digest", "system_alert", "conversation_reply"] as const;
 const reasonSchema = z.enum(["operator_review", "provider_recovered", "contact_corrected"]);
 const querySchema = z.object({
   status: z.enum(statuses).optional(),

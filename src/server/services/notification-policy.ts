@@ -31,7 +31,7 @@ export const variablesSchema=z.strictObject({
  appointmentId:z.uuid().optional(),patientName:z.string().max(255).optional(),
  clinicName:z.string().max(100),clinicAddress:z.string().max(500),dateLabel:z.string().max(100).optional(),
  timeLabel:z.string().max(20).optional(),timezone:z.string().max(100),manageUrl:z.url().max(500),
- eventKind:z.enum(["confirmation","reminder","cancellation","reschedule","clinic_notice","daily_digest","system_alert"]),
+ eventKind:z.enum(["confirmation","reminder","cancellation","reschedule","clinic_notice","daily_digest","system_alert","conversation_reply"]),
  eventAction:z.enum(["created","cancelled","rescheduled"]).optional(),
  count:z.number().int().min(0).optional(),
 });

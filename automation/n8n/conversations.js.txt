@@ -1,0 +1,49 @@
+// Public documentation supplies request parameters but NOT list envelopes.
+// These adapters require explicit field-path configuration plus fixture approval.
+// They do not treat a generic {success:true} response as an empty list.
+function conversationProtocol(crypto, p) {
+  const err = c => { throw new Error(c); };
+  const jid = s => typeof s === 'string' && /^[1-9]\d{7,14}@c\.us$/.test(s);
+  const printableId = s => typeof s === 'string' && /^[\x21-\x7e]{1,256}$/.test(s);
+  function list(body, field) {
+    if (typeof field !== 'string' || !/^(?:\$|[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)$/.test(field)) err('WAWP_LIST_PATH_NOT_CONFIGURED');
+    let value = body;
+    if (field !== '$') for (const part of field.split('.')) {
+      if (!value || typeof value !== 'object' || !Object.hasOwn(value, part)) err('WAWP_LIST_SCHEMA_UNKNOWN');
+      value = value[part];
+    }
+    if (!Array.isArray(value) || value.length > 100) err('WAWP_LIST_SCHEMA_UNKNOWN');
+    return value;
+  }
+  function normalize(m, expectedChat) {
+    if (!m || typeof m !== 'object' || typeof m.fromMe !== 'boolean' ||
+        !Number.isSafeInteger(m.timestamp) || m.timestamp <= 0 || m.timestamp * 1000 > Date.now()) err('WAWP_MESSAGE_SCHEMA_UNKNOWN');
+    const chat = m.fromMe ? m.to : m.from;
+    if (!jid(chat) || (expectedChat && chat !== expectedChat)) err('WAWP_MESSAGE_CHAT_MISMATCH');
+    const id = typeof m.id === 'string' ? m.id : m.id?._serialized;
+    if (!printableId(id) || !id.startsWith(String(m.fromMe) + '_' + chat + '_')) err('WAWP_MESSAGE_ID_UNKNOWN');
+    if (typeof m.id === 'object' && (m.id.fromMe !== m.fromMe || m.id.remote !== chat)) err('WAWP_MESSAGE_ID_MISMATCH');
+    // No media downloads, filenames, location, vCards, attachments or raw payloads.
+    const textual = !m.hasMedia && (m.type === 'chat' || m.type === undefined) && typeof m.body === 'string';
+    if (textual && m.body.length > 10000) err('WAWP_MESSAGE_TOO_LONG');
+    return {externalMessageId: id, chatId: chat, fromMe: m.fromMe,
+      body: textual ? m.body : '', type: textual ? 'chat' : 'unsupported',
+      sentAt: new Date(m.timestamp * 1000).toISOString()};
+  }
+  function webhook(event, expectedSession) {
+    if (!expectedSession || event.session !== expectedSession || event.engine !== 'WEBJS' ||
+        !['message', 'message.any'].includes(event.event) || !printableId(event.id)) err('WAWP_WEBHOOK_SCHEMA_UNKNOWN');
+    // Origin authentication is NOT performed by schema validation.
+    const stable = 'wawp-message:' + crypto.createHash('sha256').update(event.session + ':' + event.id).digest('hex');
+    return {eventId: stable, source: 'webhook', messages: [normalize(event.payload)], complete: false};
+  }
+  function batch(requestId, messages, secret) {
+    if (!/^[a-f0-9-]{36}$/.test(requestId)) err('INVALID_SYNC_REQUEST');
+    const content = JSON.stringify(messages);
+    return p.request('/api/internal/conversations/sync', {
+      eventId: 'wawp-sync:' + crypto.createHash('sha256').update(requestId + ':' + content).digest('hex'),
+      source: 'sync', requestId, messages, complete: false,
+    }, secret);
+  }
+  return {list, normalize, webhook, batch, jid};
+}

@@ -17,6 +17,9 @@ export const envSchema = z.object({
   SMTP_SECURE: bool, SMTP_ALLOW_INSECURE_LOCAL: bool, SMTP_USER: optional, SMTP_PASSWORD: optional, SMTP_FROM: optional,
   ADMIN_EMAILS: optional, TRUST_PROXY: bool,
   NOTIFICATIONS_ENABLED: bool,
+  MESSAGE_TEMPLATES_ENABLED: bool, CONVERSATION_REPLIES_ENABLED: bool,
+  WHATSAPP_INBOUND_ENABLED: bool, WHATSAPP_SYNC_ENABLED: bool,
+  N8N_CONVERSATIONS_SYNC_WEBHOOK_URL: optional,
   N8N_DISPATCH_WEBHOOK_URL: optional,
   N8N_WEBHOOK_SECRET: optional,N8N_CALLBACK_SECRET: optional,N8N_CALLBACK_PREVIOUS_SECRET: optional,
   RECIPIENT_HASH_SECRET: optional,CRON_SECRET: optional,
@@ -44,6 +47,16 @@ export const envSchema = z.object({
       if(target.username||target.password||target.search||target.hash||!["http:","https:"].includes(target.protocol)||(e.NODE_ENV==="production"&&target.protocol!=="https:"))
         ctx.addIssue({code:"custom",message:"HTTPS n8n URL without embedded credentials, query or fragment required",path:["N8N_DISPATCH_WEBHOOK_URL"]});
     }
+  }
+  if (e.WHATSAPP_SYNC_ENABLED || e.N8N_CONVERSATIONS_SYNC_WEBHOOK_URL) {
+    const target = z.url().safeParse(e.N8N_CONVERSATIONS_SYNC_WEBHOOK_URL);
+    if (!target.success || new URL(target.data).protocol !== "https:" || new URL(target.data).username || new URL(target.data).password || new URL(target.data).search || new URL(target.data).hash)
+      ctx.addIssue({code:"custom",message:"HTTPS sync webhook without credentials/query required",path:["N8N_CONVERSATIONS_SYNC_WEBHOOK_URL"]});
+  }
+  if (e.WHATSAPP_SYNC_ENABLED || e.WHATSAPP_INBOUND_ENABLED || e.CONVERSATION_REPLIES_ENABLED) {
+    for (const key of ["N8N_WEBHOOK_SECRET","N8N_CALLBACK_SECRET"] as const)
+      if (e[key].length < 32) ctx.addIssue({code:"custom",message:"Integration secret required",path:[key]});
+    if (e.N8N_WEBHOOK_SECRET === e.N8N_CALLBACK_SECRET) ctx.addIssue({code:"custom",message:"Use distinct direction secrets",path:["N8N_CALLBACK_SECRET"]});
   }
   if(e.NOTIFICATIONS_ENABLED&&e.N8N_WEBHOOK_SECRET===e.N8N_CALLBACK_SECRET)ctx.addIssue({code:"custom",message:"Use distinct direction secrets",path:["N8N_CALLBACK_SECRET"]});
 });

@@ -9,6 +9,14 @@ import { BusinessError,fail } from "./errors";
 import type { Actor } from "./scheduling";
 export function json(v:unknown,status=200){return Response.json(v,{status,headers:{"Cache-Control":"private, no-store"}});}
 const messages:Record<string,string>={
+ PRECONDITION_FAILED:"La plantilla ha cambiado. Vuelve a cargarla antes de guardar.",
+ MESSAGE_TEMPLATES_GATE_CLOSED:"El envío de plantillas sigue cerrado.",
+ CONVERSATION_REPLIES_GATE_CLOSED:"Las respuestas desde la aplicación siguen cerradas.",
+ WHATSAPP_SYNC_GATE_CLOSED:"La sincronización con Wawp sigue cerrada.",
+ WHATSAPP_24H_WINDOW_CLOSED:"No hay un mensaje entrante dentro de las últimas 24 horas.",
+ WHATSAPP_CONSENT_REQUIRED:"Falta un consentimiento vigente o el teléfono ya no coincide.",
+ CONVERSATION_PATIENT_NOT_LINKED:"El teléfono no identifica de forma inequívoca a un paciente activo.",
+ IDEMPOTENCY_CONFLICT:"La solicitud ya existe con otro contenido. Vuelve a cargar.",
  SLOT_TAKEN:"Ese horario acaba de ocuparse. Elige otro.",SLOT_UNAVAILABLE:"El horario ya no está disponible.",
  BOOKING_CLOSED:"Las reservas aún no están habilitadas.",NO_USABLE_CHANNEL:"Revisa tus preferencias de avisos.",
  PROFILE_INCOMPLETE:"Completa tu nombre y teléfono antes de confirmar.",CANCELLATION_WINDOW_PASSED:"El plazo de cambio ha terminado. Contacta con la clínica.",
