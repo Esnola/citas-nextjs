@@ -1,5 +1,7 @@
 # Fase 3 — Transporte n8n seguro, sin activar
 
+> Extensión de código posterior, también cerrada y **NO PROBADA**: [Fase 4, plantillas y conversaciones](PHASE4_MESSAGES.md). Añade el quinto export `citas-conversations-sync.json`; no se ha importado ni activado. Esta sección conserva el contexto original de Fase 3.
+
 ## Alcance y estado real
 
 Los cuatro JSON en `automation/n8n/` son exports para revisión/importación manual:
@@ -13,7 +15,7 @@ Los cuatro JSON en `automation/n8n/` son exports para revisión/importación man
 
 Los exports son inactivos por defecto. La instancia de Oracle ya tiene los cuatro workflows importados; la activación de dispatch y su credencial se gestionan operativamente. No se ha enviado ningún mensaje real desde este trabajo. Las pruebas locales interpretan los Code nodes y expresiones con proveedores falsos: no sustituyen una importación en la versión real de n8n ni una prueba autorizada. Los tipos de nodo exportados son Webhook 2, Code 2, HTTP Request 4.2, IF 2.2, Email Send 2.1, Respond to Webhook 1.4, Schedule Trigger 1.2 y Error Trigger 1. La compatibilidad efectiva con la instalación queda pendiente.
 
-`build.mjs` genera los cuatro exports de forma determinista; `protocol.js.txt` es la implementación compartida incorporada literalmente en cada Code node. Editar fuente y regenerar, no modificar JSON a mano:
+`build.mjs` genera los exports originales y el de Fase 4 de forma determinista; `protocol.js.txt` es la implementación compartida incorporada literalmente en cada Code node. Editar fuente y regenerar, no modificar JSON a mano:
 
 ```sh
 node automation/n8n/build.mjs

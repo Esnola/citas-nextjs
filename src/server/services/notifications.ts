@@ -3,6 +3,11 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { Appointment,Settings } from "../repositories/scheduling";
 import { addMinutes } from "./time";
+import { getTemplate } from "./message-templates";
+import { renderMessage,type RenderedContent } from "@/lib/message-templates";
+import { formatInTimeZone } from "./notification-time";
+import { env } from "../env";
+import { trackOutgoing } from "./conversations";
 export function canonicalOffsets(values:number[]){return [...new Set([120,...values])].sort((a,b)=>a-b);}
 export async function invalidate(c:PoolClient,id:string){
  // Row ordering is deterministic after appointment locks, shared with authorize.
@@ -27,9 +32,17 @@ export async function enqueue(c:PoolClient,a:Appointment,s:Settings,eventId:stri
  for(const job of jobs){
   const hash=createHash("sha256").update(job.recipient).digest("hex");
   const key=`appointment:${a.id}:event:${eventId}:${job.kind}:${job.channel}:${hash}:${job.offset??"now"}`;
-  await c.query(`INSERT INTO notifications(appointment_id,event_id,kind,channel,recipient,patient_id,clinic_contact_id,template,payload,scheduled_for,dedupe_key)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$3,$8,$9,$10) ON CONFLICT(dedupe_key) DO NOTHING`,
-   [a.id,eventId,job.kind,job.channel,job.recipient,job.patientId,job.contactId,{...payload,...(job.offset===null?{}:{offsetMinutes:job.offset})},job.at,key]);
+  let rendered:RenderedContent|null=null,renderFailed=false;
+  if(job.kind===kind)try{rendered=renderMessage(await getTemplate(c,kind,job.channel), {
+   patientName:a.patient_name,clinicName:s.clinic_name,clinicAddress:s.clinic_address,
+   dateLabel:formatInTimeZone(a.starts_at,s.timezone,"date"),timeLabel:formatInTimeZone(a.starts_at,s.timezone,"time"),
+   manageUrl:new URL("/mis-citas/"+a.id,env().AUTH_URL).href,
+  });}catch{renderFailed=true;}
+  const inserted=await c.query(`INSERT INTO notifications(appointment_id,event_id,kind,channel,recipient,patient_id,clinic_contact_id,template,payload,scheduled_for,dedupe_key,rendered_content,template_version)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$3,$8,$9,$10,$11,$12) ON CONFLICT(dedupe_key) DO NOTHING RETURNING id`,
+   [a.id,eventId,job.kind,job.channel,job.recipient,job.patientId,job.contactId,{...payload,...(job.offset===null?{}:{offsetMinutes:job.offset})},job.at,key,rendered,rendered?.templateVersion??null]);
+  if(inserted.rows[0] && renderFailed) await c.query("UPDATE notifications SET status='failed',terminal_at=clock_timestamp(),terminal_reason='template_render_invalid',last_error_code='template_render_invalid' WHERE id=$1",[inserted.rows[0].id]);
+  if(inserted.rows[0] && rendered && job.channel==="whatsapp") await trackOutgoing(c,inserted.rows[0].id,job.recipient,rendered,now);
  }
  if(kind!=="cancellation" && addMinutes(a.starts_at,-120)<now) await c.query("UPDATE appointments SET notification_exception_reason='two_hour_reminder_unavailable' WHERE id=$1",[a.id]);
 }
