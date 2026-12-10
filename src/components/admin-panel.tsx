@@ -17,8 +17,8 @@ type Agenda={timezone:string;appointments:Appointment[];blocks:Block[];hours:{re
 type PatientChannels=Record<"email"|"whatsapp",{enabled:boolean;optedOut:boolean}>;
 const noChannels:PatientChannels={email:{enabled:false,optedOut:false},whatsapp:{enabled:false,optedOut:false}};
 const emptyAgenda:Agenda={timezone:"Europe/Madrid",appointments:[],blocks:[],hours:[],truncated:false};
-async function request(path:string,method="GET",body?:unknown,version?:number){
- const r=await fetch("/api/v1/admin/"+path,{method,headers:{"Content-Type":"application/json",...(version?{"If-Match":`"${version}"`}:{}),...(method==="POST"?{"Idempotency-Key":crypto.randomUUID()}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+async function request(path:string,method="GET",body?:unknown,version?:number,signal?:AbortSignal){
+ const r=await fetch("/api/v1/admin/"+path,{method,signal,headers:{"Content-Type":"application/json",...(version?{"If-Match":`"${version}"`}:{}),...(method==="POST"?{"Idempotency-Key":crypto.randomUUID()}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});
  if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(`${e.error?.code??r.status}: ${e.error?.message??"No se ha guardado. Actualiza y revisa los datos."}`);}
  return r.status===204?{}:await r.json();
 }
@@ -38,6 +38,8 @@ export function AdminPanel(){
  const [message,setMessage]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[realtime,setRealtime]=useState(false),[selected,setSelected]=useState<Appointment|null>(null);
  const [rules,setRules]=useState<Rule[]>([]),[ruleResource,setRuleResource]=useState<Resource|null>(null);
  const [patients,setPatients]=useState<Patient[]>([]),[patient,setPatient]=useState<Patient|null>(null),[history,setHistory]=useState<Appointment[]>([]),[patientQ,setPatientQ]=useState(""),[patientCursor,setPatientCursor]=useState<string|null>(null),[historyCursor,setHistoryCursor]=useState<string|null>(null),[patientOpen,setPatientOpen]=useState(false),[patientPending,setPatientPending]=useState(0),[patientChannels,setPatientChannels]=useState<PatientChannels>(noChannels);
+ const [patientLoading,setPatientLoading]=useState(false);
+ const patientRequest=useRef(0);
  const zone=settings?.timezone??agenda.timezone;
  const range=useCallback(()=>{
   const from=Temporal.PlainDate.from(date).toZonedDateTime({timeZone:zone,plainTime:"00:00"});
@@ -57,7 +59,26 @@ export function AdminPanel(){
   const poll=setInterval(update,15000);window.addEventListener("focus",update);
   return()=>{active=false;stream.close();clearInterval(poll);window.removeEventListener("focus",update);};
  },[refresh]);
- async function loadPatients(cursor?:string){const q=new URLSearchParams({q:patientQ,...(cursor?{cursor}:{})});const r=await request("patients?"+q);setPatients(r.items);setPatientCursor(r.nextCursor);}
+ const loadPatients=useCallback(async(cursor?:string,signal?:AbortSignal)=>{
+  const sequence=++patientRequest.current;
+  setPatientLoading(true);
+  try{
+   const q=new URLSearchParams({q:patientQ,...(cursor?{cursor}:{})});
+   const r=await request("patients?"+q,"GET",undefined,undefined,signal);
+   if(sequence===patientRequest.current&&!signal?.aborted){setPatients(r.items);setPatientCursor(r.nextCursor);}
+  }finally{if(sequence===patientRequest.current&&!signal?.aborted)setPatientLoading(false);}
+ },[patientQ]);
+ useEffect(()=>{
+  if(tab!=="patients")return;
+  const controller=new AbortController();
+  setPatientCursor(null);
+  setPatientLoading(true);
+  setError("");
+  const timer=setTimeout(()=>{void loadPatients(undefined,controller.signal).catch(e=>{
+   if(!controller.signal.aborted)setError(e instanceof Error?e.message:"No se pueden cargar los pacientes.");
+  });},250);
+  return()=>{clearTimeout(timer);controller.abort();patientRequest.current++;};
+ },[tab,loadPatients]);
  async function openPatient(id:number,cursor?:string){const r=await request(`patients/${id}`+(cursor?"?cursor="+encodeURIComponent(cursor):""));setPatient(r.profile);setPatientPending(r.pendingAppointments??0);setPatientChannels(r.channels??noChannels);setHistory(r.items);setHistoryCursor(r.nextCursor);}
  const submit=(fn:(data:FormData)=>Promise<void>)=>(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();const data=new FormData(e.currentTarget);void run(()=>fn(data));};
  const fmt=(iso:string)=>new Intl.DateTimeFormat("es-ES",{timeZone:zone,dateStyle:"medium",timeStyle:"short",hour12:false}).format(new Date(iso));
@@ -65,7 +86,7 @@ export function AdminPanel(){
  const visible=agenda.appointments.filter(a=>`${a.patientName} ${a.email} ${a.phoneE164}`.toLowerCase().includes(search.toLowerCase()));
  return <div className="admin-workspace">
   <header><p className="eyebrow">RECEPCIÓN</p><h1>Administración</h1><p className="muted">La cita confirmada no acredita que sus avisos hayan sido entregados.</p></header>
-  <nav className="actions" aria-label="Administración">{[["agenda","Agenda"],["resources","Recursos y horarios"],["patients","Pacientes"],["manual","Cita manual"],["settings","Configuración"]].map(([key,label])=><Button key={key} variant={tab===key?"default":"secondary"} onClick={()=>{setTab(key);setError("");setMessage("");if(key==="patients")void run(()=>loadPatients());}} aria-current={tab===key?"page":undefined}>{label}</Button>)}<Link href="/admin/notificaciones">Historial de notificaciones</Link></nav>
+  <nav className="actions" aria-label="Administración">{[["agenda","Agenda"],["resources","Recursos y horarios"],["patients","Pacientes"],["manual","Cita manual"],["settings","Configuración"]].map(([key,label])=><Button key={key} variant={tab===key?"default":"secondary"} onClick={()=>{setTab(key);setError("");setMessage("");}} aria-current={tab===key?"page":undefined}>{label}</Button>)}<Link href="/admin/notificaciones">Historial de notificaciones</Link></nav>
   <div role="status" aria-live="polite">{busy?"Guardando…":message}</div><p role="alert" className="form-message">{error}</p>
   {tab==="agenda"&&<section aria-labelledby="agenda-title"><h2 id="agenda-title">Agenda {view==="week"?"semanal":"diaria"}</h2>
    <p className="muted" role="status">{realtime?"En directo · SSE conectado":"Actualización reducida · consulta cada 15 segundos"}</p>
@@ -103,9 +124,11 @@ export function AdminPanel(){
     <fieldset><legend>Canales autorizados</legend><label className="check"><input name="channels" type="checkbox" value="email"/>Correo</label><label className="check"><input name="channels" type="checkbox" value="whatsapp"/>WhatsApp</label></fieldset><Field label="Procedencia de autorización para avisos (no inventar consentimiento)"><input name="authorizationSource" maxLength={120}/></Field><Field label="Excepción si no hay canal autorizado (obligatoria sin canales)"><input name="exception" maxLength={500}/></Field><label className="check"><input name="force" type="checkbox"/>Omitir solo antelación mínima. Nunca permite pasado, solapamientos o fuera de horario.</label><Field label="Notas internas"><textarea name="adminNotes" maxLength={4000}/></Field><Button disabled={busy}>Crear cita manual</Button>
    </form>
   </section>}
-  {tab==="patients"&&<section><h2>Pacientes</h2><form className="booking-panel" onSubmit={submit(async()=>loadPatients())}><Field label="Buscar paciente"><input value={patientQ} onChange={e=>setPatientQ(e.target.value)}/></Field><Button disabled={busy}>Buscar</Button></form>
-   <ul className="patient-list">{patients.map(p=><li key={p.id}><strong>{p.name}</strong><p>#{p.id} · {p.email} · {p.phoneE164} · {p.active?"activo":"inactivo"}</p><Button variant="secondary" aria-label={`Editar paciente ${p.name}`} onClick={()=>void run(async()=>{await openPatient(p.id);setPatientOpen(true);setMessage(" ");})}>Editar</Button></li>)}</ul>{!patients.length&&<p>No se han encontrado pacientes.</p>}{patientCursor&&<Button onClick={()=>void run(()=>loadPatients(patientCursor))}>Siguiente página de pacientes</Button>}
+  {tab==="patients"&&<section><h2>Pacientes</h2><div className="booking-panel patient-toolbar">
+   <div className="patient-search"><label htmlFor="patient-search">Buscar paciente</label><div className="patient-search-input"><input id="patient-search" value={patientQ} onChange={e=>setPatientQ(e.target.value)} placeholder="Nombre, correo o teléfono" maxLength={100}/>{patientQ&&<button type="button" aria-label="Limpiar filtro de pacientes" onClick={()=>setPatientQ("")}>×</button>}</div></div>
    <Button variant="secondary" onClick={()=>{setPatient(null);setPatientChannels(noChannels);setHistory([]);setHistoryCursor(null);setError("");setPatientOpen(true);}}>Nuevo paciente</Button>
+   </div><p className="muted" role="status" aria-live="polite">{patientLoading?"Filtrando pacientes…":""}</p>
+   <ul className="patient-list" aria-busy={patientLoading}>{patients.map(p=><li key={p.id}><strong>{p.name}</strong><p>#{p.id} · {p.email} · {p.phoneE164} · {p.active?"activo":"inactivo"}</p><Button variant="secondary" aria-label={`Editar paciente ${p.name}`} onClick={()=>void run(async()=>{await openPatient(p.id);setPatientOpen(true);setMessage(" ");})}>Editar</Button></li>)}</ul>{!patientLoading&&!patients.length&&<p>No se han encontrado pacientes.</p>}{patientCursor&&<Button disabled={busy||patientLoading} onClick={()=>void run(()=>loadPatients(patientCursor))}>Siguiente página de pacientes</Button>}
    {patientOpen&&<Modal title={patient?"Editar paciente":"Alta de paciente"} onClose={()=>{setPatientOpen(false);setError("");}}>
     <form key={patient?.id??"new"} className="booking-panel" onSubmit={submit(async d=>{await request("patients"+(patient?"/"+patient.id:""),patient?"PUT":"POST",{name:text(d,"name"),email:text(d,"email"),phoneE164:text(d,"phone"),timezone:patient?.timezone??zone,active:d.has("active"),channels:d.getAll("channels")},patient?.version);await loadPatients();setPatientOpen(false);setMessage("Paciente guardado.");})}><h2>{patient?"Editar paciente":"Alta de paciente"}</h2><Field label="Nombre"><input name="name" defaultValue={patient?.name??""} required maxLength={100} autoFocus/></Field><Field label="Correo (cambiar exige verificación)"><input name="email" type="email" defaultValue={patient?.email??""} readOnly={!!patient} required/></Field><Field label="Teléfono E.164"><input name="phone" type="tel" defaultValue={patient?.phoneE164??""} required/></Field><fieldset><legend>Canales de aviso aprobados</legend>{(["email","whatsapp"] as const).map(ch=><label className="check" key={ch}><input name="channels" value={ch} type="checkbox" defaultChecked={patientChannels[ch].enabled} disabled={patientChannels[ch].optedOut}/>{ch==="email"?"Correo electrónico":"WhatsApp"}{patientChannels[ch].optedOut?" (el paciente se dio de baja de este canal)":""}</label>)}<p className="muted">Solo se envían avisos por los canales marcados.</p></fieldset><label className="check"><input name="active" type="checkbox" defaultChecked={patient?.active??true}/>Paciente activo (desactivar revoca sus sesiones, no cancela sus citas)</label>
      {error&&<p role="alert" className="form-message">{error}</p>}
