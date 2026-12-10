@@ -184,8 +184,13 @@ export function AdminPanel(){
    <div className="settings-fields">
     <Field label="Nombre de clínica"><input name="clinicName" defaultValue={settings.clinicName} maxLength={100}/></Field>
     <Field label="Dirección"><input name="clinicAddress" defaultValue={settings.clinicAddress} maxLength={500}/></Field>
-    <label className="check"><input type="checkbox" checked={customTimezone} onChange={e=>setCustomTimezone(e.target.checked)} aria-expanded={customTimezone} aria-controls="clinic-custom-timezone"/>Personalizar zona horaria (por defecto Europe/Madrid)</label>
-    {customTimezone&&<Field label="Zona horaria personalizada"><input id="clinic-custom-timezone" name="timezone" defaultValue={settings.timezone||"Europe/Madrid"} required/></Field>}
+    <div className="timezone-control">
+     <button type="button" role="switch" aria-checked={customTimezone} aria-controls={customTimezone?"clinic-custom-timezone":undefined} className="timezone-switch" onClick={()=>setCustomTimezone(value=>!value)}>
+      <span className="timezone-switch-track" aria-hidden="true"><span className="timezone-switch-thumb"/></span>
+      <span>Personalizar zona horaria (por defecto Europe/Madrid)</span>
+     </button>
+     {customTimezone&&<input id="clinic-custom-timezone" name="timezone" aria-label="Zona horaria personalizada" defaultValue={settings.timezone||"Europe/Madrid"} required/>}
+    </div>
     <Field label="Duración global (minutos)" help="Minutos que ocupa cada nueva cita. Las citas ya guardadas conservan su duración."><input name="duration" type="number" min="5" max="480" defaultValue={settings.durationMinutes} required/></Field>
     <Field label="Antelación mínima (minutos)" help="Tiempo mínimo desde ahora hasta el inicio al reservar o reprogramar. La creación manual forzada puede omitirlo."><input name="notice" type="number" min="0" defaultValue={settings.minNoticeMinutes} required/></Field>
     <Field label="Horizonte (días)" help="Máximo de días desde ahora para reservar o reprogramar, según la zona horaria de la clínica."><input name="horizon" type="number" min="1" max="365" defaultValue={settings.maxHorizonDays} required/></Field>
