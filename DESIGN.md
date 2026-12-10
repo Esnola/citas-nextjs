@@ -64,15 +64,31 @@ Estados: carga, vacío/no configurado, cerrado, edición, error, conflicto,
 confirmación de unificación si procede y guardado. Sin revisión visual ni
 capturas por orden de no arrancar ni probar la aplicación.
 
-## Kit — hora 24 h (Fase 8c, NO PROBADO)
+## Kit — hora 24 h y jornada (Fase 8d, NO PROBADO)
 
-`ui/TimeInput` es un solo campo de texto `HH:mm` corto, con `inputMode="numeric"`
-y datalist de sugerencias cada cinco minutos (00:00–23:55). Sustituye los dos
-selects de 8b. La lista nativa depende del navegador; escribir siempre está
-habilitado, incluidos minutos fuera de las sugerencias, sin redondeo.
+`ui/TimeInput` es un solo campo de texto `HH:mm` corto, con `inputMode="numeric"`.
+Al enfocar abre un panel propio con título «Horario», rango 08:00–20:00 y
+49 botones de cuartos de hora, en cuatro columnas, con la selección resaltada.
+Sustituye el datalist de 8c. La imagen aporta composición, contornos suaves y
+estado seleccionado, conservando la paleta clara/verde de la aplicación.
+Escribir siempre está habilitado (00:00–23:59), sin redondear ni limitarlo a
+las sugerencias. Campo de 8 rem, panel de hasta 20 rem y 560 px de altura,
+desplazable y ajustado al espacio libre de la ventana, arriba o abajo del campo.
+Usa portal para no quedar recortado por tarjetas; el estilo inline se limita a
+coordenadas/tamaño calculados. Reutiliza Button y los tokens de la app.
+Flecha abajo entra al panel; flechas y Home/End recorren horas, Enter/espacio
+eligen; Escape, salida de foco o pulsar fuera lo cierran, sin atrapar el foco.
 Al teclear solo dígitos se inserta `:` (0930 → 09:30) para el teclado móvil.
 Al salir se valida HH:mm y se muestra error accesible en español; el patrón y
-la validación existente impiden guardar valores inválidos. Etiquetas, foco,
-paleta, tipografía y estilos de campo existentes, ancho máximo de 8 rem.
-Se usa para apertura y cierre de todos los horarios laborables.
+la validación existente impiden guardar valores inválidos.
+
+Cada día tiene switch Abierto/Cerrado con la misma estructura y clases que el de
+zona horaria. Mañana es el primer horario, siempre exigido en días abiertos;
+switch Tarde controla exclusivamente el segundo, sin botones Añadir/Quitar.
+Apagar Tarde excluye el segundo horario del guardado y preserva su borrador
+solo hasta recargar. Si se reactiva sin valores previos se muestran campos vacíos,
+sin inventar horas. La tarde debe empezar a partir del cierre de mañana.
+Si el horario legado tiene más de dos intervalos por día se avisa y se bloquea
+guardar desde este editor para evitar borrados silenciosos; requiere revisión.
+Se conserva el formato de API de uno/dos intervalos activos por día abierto.
 Sin cambios de API, validación servidor, BD ni citas. NO PROBADO; sin capturas.
