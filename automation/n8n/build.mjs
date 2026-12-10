@@ -74,6 +74,10 @@ if (d.channel === 'email') {
 }
 return [{json:{d,wawp:d.channel==='whatsapp'?p.wawp(d):null,...p.authorize(d,$env.CITAS_N8N_TO_NEXT_HMAC_SECRET)}}];`);
 const auth = http('Authorize');
+const whatsappLegacyGuard = {
+  id:'WhatsApp legacy flag',name:'WhatsApp legacy flag',type:'n8n-nodes-base.code',typeVersion:2,
+  parameters:{jsCode:"if ($input.first().json.d.channel === 'whatsapp' && $env.CITAS_WHATSAPP_DISPATCH_ENABLED !== 'true') throw new Error('N8N_WHATSAPP_DISPATCH_DISABLED');\nreturn $input.all();"},
+};
 auth.retryOnFail = false;
 auth.onError = 'continueRegularOutput';
 const email = {
@@ -102,12 +106,12 @@ wawp.credentials = { httpCustomAuth: { id: 'CONFIGURE_WAWP_CREDENTIAL', name: 'W
 const emailResult = code('Email result', `return [{json:p.result($('Prepare dispatch').first().json.d,'smtp',$input.first().json,$env.CITAS_N8N_TO_NEXT_HMAC_SECRET)}];`);
 const wawpResult = code('Wawp result', `return [{json:p.result($('Prepare dispatch').first().json.d,'wawp',$input.first().json,$env.CITAS_N8N_TO_NEXT_HMAC_SECRET)}];`);
 const dispatch = workflow('citas-phase3-dispatch', 'Citas | Dispatch (Fase3)', [
-  webhook('Dispatch webhook', 'citas-dispatch'), prepare, auth,
+  webhook('Dispatch webhook', 'citas-dispatch'), prepare, whatsappLegacyGuard, auth,
   iff('Send permitted', "={{ !$json.error && $json.statusCode === 200 && $json.body?.decision === 'send' }}"),
   iff('Email channel', "={{ $('Prepare dispatch').first().json.d.channel === 'email' }}"),
   email, wawp, emailResult, wawpResult, http('Result callback'), respond,
 ], [
-  ['Dispatch webhook','Prepare dispatch'], ['Prepare dispatch','Authorize'], ['Authorize','Send permitted'],
+  ['Dispatch webhook','Prepare dispatch'], ['Prepare dispatch','WhatsApp legacy flag'], ['WhatsApp legacy flag','Authorize'], ['Authorize','Send permitted'],
   ['Send permitted','Email channel',0], ['Send permitted','Respond',1],
   ['Email channel','Email native',0], ['Email channel','Wawp one call',1],
   ['Email native','Email result'], ['Wawp one call','Wawp result'],

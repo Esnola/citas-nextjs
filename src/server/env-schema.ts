@@ -21,12 +21,15 @@ export const envSchema = z.object({
     .pipe(z.array(z.string().regex(/^\+[1-9]\d{7,14}$/))),
   MESSAGE_TEMPLATES_ENABLED: bool, CONVERSATION_REPLIES_ENABLED: bool,
   WHATSAPP_INBOUND_ENABLED: bool, WHATSAPP_SYNC_ENABLED: bool,
+  WAWP_INSTANCE_ID: optional, WAWP_ACCESS_TOKEN: optional, WAWP_WEBHOOK_SECRET: optional,
   N8N_CONVERSATIONS_SYNC_WEBHOOK_URL: optional,
   N8N_DISPATCH_WEBHOOK_URL: optional,
   N8N_WEBHOOK_SECRET: optional,N8N_CALLBACK_SECRET: optional,N8N_CALLBACK_PREVIOUS_SECRET: optional,
   RECIPIENT_HASH_SECRET: optional,CRON_SECRET: optional,
 }).superRefine((e,ctx) => {
   const notificationsActive = e.NOTIFICATIONS_ENABLED || e.TEST_PHONE_ALLOWLIST.length > 0;
+  if(e.WAWP_WEBHOOK_SECRET && e.WAWP_WEBHOOK_SECRET.length<48)
+    ctx.addIssue({code:"custom",message:"Wawp webhook secret requires at least 48 characters",path:["WAWP_WEBHOOK_SECRET"]});
   const u = new URL(e.DATABASE_URL);
   if(u.username!=="citas_app") ctx.addIssue({code:"custom",message:"Runtime must use citas_app",path:["DATABASE_URL"]});
   if ([...u.searchParams.keys()].some(k => k.startsWith("ssl"))) ctx.addIssue({code:"custom",message:"Configure TLS through DATABASE_TLS_MODE/CA, not URL parameters",path:["DATABASE_URL"]});
@@ -39,10 +42,11 @@ export const envSchema = z.object({
   if (e.SMTP_FROM && !z.email().safeParse(e.SMTP_FROM).success) ctx.addIssue({code:"custom",message:"Use a plain verified sender email",path:["SMTP_FROM"]});
   for (const email of e.ADMIN_EMAILS.split(",").map(s => s.trim()).filter(Boolean)) if (!z.email().safeParse(email).success) ctx.addIssue({code:"custom",message:"Invalid admin email",path:["ADMIN_EMAILS"]});
   for(const key of ["N8N_WEBHOOK_SECRET","N8N_CALLBACK_SECRET","N8N_CALLBACK_PREVIOUS_SECRET","RECIPIENT_HASH_SECRET","CRON_SECRET"] as const){
-    if((notificationsActive||e[key])&&e[key].length<32&&key!=="N8N_CALLBACK_PREVIOUS_SECRET")ctx.addIssue({code:"custom",message:"Integration secret requires at least 32 characters",path:[key]});
+    const required=key.startsWith("N8N_")?e.NOTIFICATIONS_ENABLED:notificationsActive;
+    if((required||e[key])&&e[key].length<32&&key!=="N8N_CALLBACK_PREVIOUS_SECRET")ctx.addIssue({code:"custom",message:"Integration secret requires at least 32 characters",path:[key]});
     if(key==="N8N_CALLBACK_PREVIOUS_SECRET"&&e[key]&&e[key].length<32)ctx.addIssue({code:"custom",message:"Previous secret requires at least 32 characters",path:[key]});
   }
-  if(notificationsActive||e.N8N_DISPATCH_WEBHOOK_URL){
+  if(e.NOTIFICATIONS_ENABLED||e.N8N_DISPATCH_WEBHOOK_URL){
     const url=z.url().safeParse(e.N8N_DISPATCH_WEBHOOK_URL);
     if(!url.success)ctx.addIssue({code:"custom",message:"Valid n8n webhook URL required",path:["N8N_DISPATCH_WEBHOOK_URL"]});
     else{
@@ -56,11 +60,11 @@ export const envSchema = z.object({
     if (!target.success || new URL(target.data).protocol !== "https:" || new URL(target.data).username || new URL(target.data).password || new URL(target.data).search || new URL(target.data).hash)
       ctx.addIssue({code:"custom",message:"HTTPS sync webhook without credentials/query required",path:["N8N_CONVERSATIONS_SYNC_WEBHOOK_URL"]});
   }
-  if (e.WHATSAPP_SYNC_ENABLED || e.WHATSAPP_INBOUND_ENABLED || e.CONVERSATION_REPLIES_ENABLED) {
+  if (e.WHATSAPP_SYNC_ENABLED) {
     for (const key of ["N8N_WEBHOOK_SECRET","N8N_CALLBACK_SECRET"] as const)
       if (e[key].length < 32) ctx.addIssue({code:"custom",message:"Integration secret required",path:[key]});
     if (e.N8N_WEBHOOK_SECRET === e.N8N_CALLBACK_SECRET) ctx.addIssue({code:"custom",message:"Use distinct direction secrets",path:["N8N_CALLBACK_SECRET"]});
   }
-  if(notificationsActive&&e.N8N_WEBHOOK_SECRET===e.N8N_CALLBACK_SECRET)ctx.addIssue({code:"custom",message:"Use distinct direction secrets",path:["N8N_CALLBACK_SECRET"]});
+  if(e.NOTIFICATIONS_ENABLED&&e.N8N_WEBHOOK_SECRET===e.N8N_CALLBACK_SECRET)ctx.addIssue({code:"custom",message:"Use distinct direction secrets",path:["N8N_CALLBACK_SECRET"]});
 });
 export type Env = z.infer<typeof envSchema>;

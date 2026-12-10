@@ -4,6 +4,16 @@
   "active": false,
   "nodes": [
     {
+      "id": "WhatsApp legacy flag",
+      "name": "WhatsApp legacy flag",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "if ($input.first().json.d.channel === 'whatsapp' && $env.CITAS_WHATSAPP_DISPATCH_ENABLED !== 'true') throw new Error('N8N_WHATSAPP_DISPATCH_DISABLED');\nreturn $input.all();"
+      },
+      "position": [390, 0]
+    },
+    {
       "id": "Dispatch webhook",
       "name": "Dispatch webhook",
       "type": "n8n-nodes-base.webhook",
@@ -308,12 +318,15 @@
       "main": [
         [
           {
-            "node": "Authorize",
+            "node": "WhatsApp legacy flag",
             "type": "main",
             "index": 0
           }
         ]
       ]
+    },
+    "WhatsApp legacy flag": {
+      "main": [[{"node":"Authorize","type":"main","index":0}]]
     },
     "Authorize": {
       "main": [

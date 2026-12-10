@@ -14,7 +14,7 @@ const providerId = z.string().min(1).max(256).regex(/^[\x21-\x7e]+$/);
 const chatId = z.string().regex(/^[1-9]\d{7,14}@c\.us$/);
 export function conversationGates() {
   const e = env();
-  return {inbound: e.WHATSAPP_INBOUND_ENABLED, sync: e.WHATSAPP_SYNC_ENABLED, replies: e.CONVERSATION_REPLIES_ENABLED && e.NOTIFICATIONS_ENABLED};
+  return {inbound: e.WHATSAPP_INBOUND_ENABLED, sync: false, replies: e.CONVERSATION_REPLIES_ENABLED && (e.NOTIFICATIONS_ENABLED || e.TEST_PHONE_ALLOWLIST.length>0)};
 }
 function admin(a: Actor) { if (a.role !== "admin") fail("FORBIDDEN", 403); }
 async function audit(c: PoolClient, actor: number, action: string, id: string) {
@@ -54,7 +54,8 @@ export async function conversationThread(pool:Pool,actor:Actor,id:string,cursor?
   admin(actor);uuid.parse(id);const cur=readCursor(cursor);
   const conversation=(await pool.query("SELECT id,phone,display_name,last_inbound_at FROM conversations WHERE id=$1",[id])).rows[0];
   if(!conversation)fail("NOT_FOUND",404);
-  const rows=(await pool.query(`SELECT m.id,m.direction,m.body,m.sent_at,COALESCE(n.status,m.status) AS status,m.message_type,
+  const rows=(await pool.query(`SELECT m.id,m.direction,m.body,m.sent_at,
+    CASE WHEN n.delivery_status IN ('delivered','read','failed') THEN n.delivery_status ELSE COALESCE(n.status,m.status) END AS status,m.message_type,
     to_char(m.sent_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
     FROM conversation_messages m LEFT JOIN notifications n ON n.id=m.notification_id WHERE m.conversation_id=$1
     AND ($2::timestamptz IS NULL OR (m.sent_at,m.id)<($2,$3::uuid)) ORDER BY m.sent_at DESC,m.id DESC LIMIT 101`,[id,cur?.at??null,cur?.id??null])).rows;
@@ -242,6 +243,8 @@ export async function requestConversationSync(pool: Pool, actor: Actor, input: u
   });
 }
 export async function dispatchConversationSync(pool: Pool, fetcher: typeof fetch = fetch) {
+  // Retired: n8n is email-only. A future direct sync requires its own contract.
+  if(!conversationGates().sync)fail("WHATSAPP_SYNC_GATE_CLOSED",503);
   const e = env(); if (!e.WHATSAPP_SYNC_ENABLED) fail("WHATSAPP_SYNC_GATE_CLOSED", 503);
   if (!e.N8N_CONVERSATIONS_SYNC_WEBHOOK_URL) fail("SYNC_NOT_CONFIGURED", 503);
   const target = new URL(e.N8N_CONVERSATIONS_SYNC_WEBHOOK_URL);

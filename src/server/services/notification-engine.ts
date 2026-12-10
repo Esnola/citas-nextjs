@@ -1,5 +1,5 @@
 import "server-only";
-import { createHmac,randomUUID } from "node:crypto";
+import { createHash,createHmac,randomUUID } from "node:crypto";
 import type { Pool,PoolClient } from "pg";
 import { z } from "zod";
 import { formatInTimeZone } from "./notification-time";
@@ -9,6 +9,7 @@ import { env } from "../env";
 import { renderedContentSchema } from "@/lib/message-templates";
 import { conversationSendEligible } from "./conversations";
 import { backoff,classify,correlation,resultInput,variablesSchema } from "./notification-policy";
+import { sendWawp,wawpConfigured,wawpRequest,type WawpConfig } from "../integrations/wawp";
 
 const notification=z.object({
  id:z.uuid(),appointment_id:z.uuid().nullable(),event_id:z.string().nullable(),kind:z.string(),channel:z.enum(["email","whatsapp"]),recipient:z.string(),
@@ -23,7 +24,7 @@ const attempt=z.object({
  lock_token:z.uuid(),authorized_at:z.date().nullable(),finished_at:z.date().nullable(),outcome:z.string(),
 });
 export type Notification=z.infer<typeof notification>;
-export type TransportConfig={enabled:boolean;testPhoneAllowlist?:string[];webhookUrl:string;webhookSecret:string;recipientSecret:string;appUrl:string};
+export type TransportConfig={enabled:boolean;testPhoneAllowlist?:string[];webhookUrl:string;webhookSecret:string;recipientSecret:string;appUrl:string;wawp?:WawpConfig};
 type TransportGate=Pick<TransportConfig,"enabled"|"testPhoneAllowlist">;
 function recipientAllowed(config:TransportGate,n:Pick<Notification,"channel"|"recipient">){
  return config.enabled || (n.channel==="whatsapp" && (config.testPhoneAllowlist??[]).includes(n.recipient));
@@ -104,13 +105,15 @@ async function closeWithoutSend(c:PoolClient,n:Notification,reason:string){
  await c.query("UPDATE notification_attempts SET outcome='skipped',finished_at=clock_timestamp(),error_code=$2 WHERE id=$1",[n.current_attempt_id,reason]);
  await event(c,n.current_attempt_id!,"skipped",{reason});
 }
-export async function authorize(pool:Pool,id:string,input:unknown,hash:string,config:Pick<TransportConfig,"enabled"|"testPhoneAllowlist"|"recipientSecret">){
+export async function authorize(pool:Pool,id:string,input:unknown,hash:string,config:Pick<TransportConfig,"enabled"|"testPhoneAllowlist"|"recipientSecret">,source:"n8n"|"wawp-direct"="n8n"){
  const v=correlation.parse(input);
  return transact(pool,async c=>{
   // Same order as cancellation/rescheduling: agenda mutex before notification row.
   await c.query("SELECT pg_advisory_xact_lock(731042,1)");
   return inbox(c,"n8n",v.eventId,hash,"authorize",async()=>{
    const {n,a}=await lock(c,id,v);
+   // Stale/published n8n workflows cannot obtain a WhatsApp send permit.
+   if(n.channel==="whatsapp" && source!=="wawp-direct")fail("N8N_WHATSAPP_DISPATCH_DISABLED",503);
    if(!recipientAllowed(config,n))fail("TRANSPORT_DISABLED",503);
    if(a.authorized_at||a.outcome!=="claimed"||n.current_attempt_id!==a.id||n.status!=="sending")return {decision:"skip",reason:"already_authorized_or_stale"};
    if(!n.lease_expires_at||(await c.query("SELECT $1::timestamptz<=clock_timestamp() AS expired",[n.lease_expires_at])).rows[0].expired)return {decision:"skip",reason:"lease_expired"};
@@ -145,10 +148,11 @@ async function incident(c:PoolClient,n:Notification,code:string){
   AND CASE WHEN cc.channel='email' THEN s.email_enabled ELSE s.whatsapp_enabled END
   ON CONFLICT(dedupe_key) DO NOTHING`,[n.id]);
 }
-export async function result(pool:Pool,id:string,input:unknown,hash:string){
+export async function result(pool:Pool,id:string,input:unknown,hash:string,source:"n8n"|"wawp-direct"="n8n"){
  const v=resultInput.parse(input);
  return transact(pool,c=>inbox(c,"n8n",v.eventId,hash,"result",async()=>{
   const {n,a}=await lock(c,id,v);
+  if(n.channel==="whatsapp" && source!=="wawp-direct")fail("N8N_WHATSAPP_DISPATCH_DISABLED",503);
   if(v.provider!==(n.channel==="whatsapp"?"wawp":"smtp"))fail("PROVIDER_MISMATCH",422);
   if(!a.authorized_at)fail("ATTEMPT_NOT_AUTHORIZED",409);
   const outcome=classify(v),current=n.current_attempt_id===a.id;
@@ -191,6 +195,10 @@ export async function result(pool:Pool,id:string,input:unknown,hash:string){
   if(current || outcome.state==="accepted") await c.query(`UPDATE conversation_messages SET
     status=CASE WHEN $2='accepted' THEN 'accepted' WHEN status='accepted' THEN status ELSE $2 END,
     external_message_id=COALESCE(external_message_id,$3) WHERE notification_id=$1`,[id,outcome.state,v.externalMessageId??null]);
+  if(outcome.state==="accepted" && n.channel==="whatsapp")await c.query(`UPDATE notifications n SET delivery_status=CASE
+    WHEN r.ack>=3 THEN 'read' WHEN r.ack>=2 THEN 'delivered' WHEN r.ack>=0 THEN 'pending' ELSE 'failed' END
+    FROM wawp_message_receipts r WHERE n.id=$1 AND r.external_message_id=n.external_message_id
+    AND r.provider_chat_id=substring(n.recipient from 2)||'@c.us'`,[id]);
   return {processed:true};
  }));
 }
@@ -241,7 +249,6 @@ export async function dispatchVariables(c:PoolClient,n:Notification,appUrl:strin
 }
 export async function dispatch(pool:Pool,config:TransportConfig,fetcher:typeof fetch=fetch){
  if(!config.enabled&&!config.testPhoneAllowlist?.length)fail("TRANSPORT_DISABLED",503);
- const webhook=new URL(config.webhookUrl);
  const runId=z.object({id:z.uuid()}).parse((await pool.query("INSERT INTO dispatcher_runs(status) VALUES('running') RETURNING id")).rows[0]).id;
  let count=0;
  try{
@@ -252,6 +259,30 @@ export async function dispatch(pool:Pool,config:TransportConfig,fetcher:typeof f
    const payload={eventId,notificationId:n.id,attemptId:n.current_attempt_id,attemptNo:n.claims_count,lockToken:n.lock_token,
     expiresAt:n.lease_expires_at!.toISOString(),dedupeKey:n.dedupe_key,channel:n.channel,recipient:n.recipient,kind:n.kind,template:n.template,variables,
     ...(n.rendered_content?{rendered:n.rendered_content}:{})};
+   if(n.channel==="whatsapp"){
+    // Validate everything before the one-use permit and any provider effect.
+    if(!config.wawp || !wawpConfigured(config.wawp)){
+     await transact(pool,async c=>{
+      await c.query("UPDATE notification_attempts SET outcome='skipped',finished_at=clock_timestamp(),error_code='wawp_not_configured' WHERE id=$1 AND authorized_at IS NULL",[n.current_attempt_id]);
+      await c.query(`UPDATE notifications SET status='failed',terminal_at=clock_timestamp(),terminal_reason='wawp_not_configured',
+       last_error_code='wawp_not_configured',lease_expires_at=NULL WHERE id=$1 AND current_attempt_id=$2 AND status='sending'`,[n.id,n.current_attempt_id]);
+      await event(c,n.current_attempt_id!,"skipped",{reason:"wawp_not_configured"});
+     });
+     fail("WAWP_NOT_CONFIGURED",503);
+    }
+    const request=wawpRequest(payload,config.wawp);
+    const permit={eventId:`${n.current_attempt_id}:authorize`,attemptId:n.current_attempt_id,attemptNo:n.claims_count,lockToken:n.lock_token};
+    const hash=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+    const decision=await authorize(pool,n.id,permit,hash(permit),config,"wawp-direct");
+    if(decision.decision==="send"){
+     const outcome=await sendWawp(request,n.recipient,fetcher);
+     const value={...permit,eventId:`${n.current_attempt_id}:result`,provider:"wawp",...outcome,templateVersion:request.templateVersion};
+     await result(pool,n.id,value,hash(value),"wawp-direct");
+    }
+    count++;return;
+   }
+   // n8n now receives email only. A bad/missing email URL never falls back.
+   const webhook=new URL(config.webhookUrl);
    const raw=JSON.stringify(payload);
    // A webhook HTTP timeout/error never proves whether n8n authorized the send.
    // Do not mutate state here: sweep distinguishes pre-permit from post-permit.

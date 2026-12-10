@@ -7,7 +7,8 @@ import { fail } from "./errors";
 import { quota } from "./api";
 export function transportConfig(){
  const e=env();
- return {enabled:e.NOTIFICATIONS_ENABLED,testPhoneAllowlist:e.TEST_PHONE_ALLOWLIST,webhookUrl:e.N8N_DISPATCH_WEBHOOK_URL,webhookSecret:e.N8N_WEBHOOK_SECRET,recipientSecret:e.RECIPIENT_HASH_SECRET,appUrl:e.AUTH_URL};
+ return {enabled:e.NOTIFICATIONS_ENABLED,testPhoneAllowlist:e.TEST_PHONE_ALLOWLIST,webhookUrl:e.N8N_DISPATCH_WEBHOOK_URL,webhookSecret:e.N8N_WEBHOOK_SECRET,recipientSecret:e.RECIPIENT_HASH_SECRET,appUrl:e.AUTH_URL,
+  wawp:{instanceId:e.WAWP_INSTANCE_ID,accessToken:e.WAWP_ACCESS_TOKEN,webhookSecret:e.WAWP_WEBHOOK_SECRET}};
 }
 export function cronAuth(req:Request){
  const secret=env().CRON_SECRET,received=req.headers.get("authorization")??"",expected="Bearer "+secret;
