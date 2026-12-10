@@ -3,6 +3,8 @@ import { cloneElement,isValidElement,useCallback,useEffect,useRef,useState,type 
 import { Temporal } from "@js-temporal/polyfill";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { AppointmentStatusBadge } from "@/components/appointment-status-badge";
+import { appointmentStatuses } from "@/lib/appointment-status";
 
 type Resource={id:string;name:string;active:boolean;version:number};
 type Appointment={id:string;patientId:number;patientName:string;email:string;phoneE164:string;resourceId:string;resourceName:string;startsAt:string;endsAt:string;status:string;version:number;patientNotes:string|null;adminNotes:string|null};
@@ -71,13 +73,13 @@ export function AdminPanel(){
    {agenda.truncated&&<p role="alert">El rango supera el límite operativo. Filtra por recurso o por día; esta vista no está completa.</p>}
    {Array.from({length:view==="week"?7:1},(_,i)=>Temporal.PlainDate.from(date).add({days:i}).toString()).map(day=><section key={day} className="agenda-day"><h3>{dayTitle(day)}</h3>
     <p className="muted">{agenda.hours.filter(h=>local(h.startsAt,zone).startsWith(day)).map(h=>`${resources.find(r=>r.id===h.resourceId)?.name??"Recurso"} ${local(h.startsAt,zone).slice(11)}–${local(h.endsAt,zone).slice(11)}`).join(" · ")||"Sin horario de apertura"}</p>
-    {visible.filter(a=>local(a.startsAt,zone).startsWith(day)).map(a=><article key={a.id} className="agenda-entry"><div><strong>{fmt(a.startsAt)} · {a.patientName}</strong><p>{a.resourceName} · {a.status}</p></div><Button variant="secondary" onClick={()=>setSelected(a)}>Gestionar cita de {a.patientName}</Button></article>)}
+    {visible.filter(a=>local(a.startsAt,zone).startsWith(day)).map(a=><article key={a.id} className="agenda-entry"><div><strong>{fmt(a.startsAt)} · {a.patientName}</strong><p>{a.resourceName} · <AppointmentStatusBadge status={a.status}/></p></div><Button variant="secondary" onClick={()=>setSelected(a)}>Gestionar cita de {a.patientName}</Button></article>)}
     {!visible.some(a=>local(a.startsAt,zone).startsWith(day))&&<p>No hay citas en este día.</p>}
     {agenda.blocks.filter(b=>local(b.startsAt,zone).slice(0,10)<=day&&local(b.endsAt,zone).slice(0,10)>=day).map(b=><article key={b.id} className="notice"><strong>Bloqueo · {resources.find(r=>r.id===b.resourceId)?.name}</strong><p>{fmt(b.startsAt)} — {fmt(b.endsAt)}</p><p>{b.reason}</p><Button variant="secondary" disabled={busy} onClick={()=>void run(async()=>{await request("time-off/"+b.id,"DELETE");await refresh();})}>Retirar bloqueo</Button></article>)}
    </section>)}
-   {selected&&<section className="booking-panel" aria-label="Detalle de cita"><h2>Cita de {selected.patientName}</h2><p>{fmt(selected.startsAt)} · {selected.resourceName} · {selected.status}</p><p>{selected.email} · {selected.phoneE164}</p><p>Notas del paciente: {selected.patientNotes||"Sin notas"}</p>
+   {selected&&<section className="booking-panel" aria-label="Detalle de cita"><h2>Cita de {selected.patientName}</h2><p>{fmt(selected.startsAt)} · {selected.resourceName} · <AppointmentStatusBadge status={selected.status}/></p><p>{selected.email} · {selected.phoneE164}</p><p>Notas del paciente: {selected.patientNotes||"Sin notas"}</p>
     <form onSubmit={submit(async d=>{await request("appointments/"+selected.id,"PATCH",{adminNotes:text(d,"adminNotes"),...(text(d,"status")?{status:text(d,"status")}:{})},selected.version);setSelected(null);await refresh();})}>
-     <Field label="Notas internas"><textarea name="adminNotes" maxLength={4000} defaultValue={selected.adminNotes??""}/></Field><Field label="Estado final (solo tras el inicio)"><select name="status"><option value="">Sin cambio</option><option value="completed">Completada</option><option value="no_show">No presentada</option></select></Field><Button disabled={busy}>Guardar detalle</Button>
+     <Field label="Notas internas"><textarea name="adminNotes" maxLength={4000} defaultValue={selected.adminNotes??""}/></Field><Field label="Estado final (solo tras el inicio)"><select name="status"><option value="">Sin cambio</option><option value="completed">{appointmentStatuses.completed.label}</option><option value="no_show">{appointmentStatuses.no_show.label}</option></select></Field><Button disabled={busy}>Guardar detalle</Button>
     </form>
     {selected.status==="confirmed"&&<><form onSubmit={submit(async d=>{await request(`appointments/${selected.id}/reschedule`,"POST",{startsAt:utc(text(d,"startsAt"),zone),tz:zone});setSelected(null);await refresh();})}><Field label="Nueva fecha y hora"><input name="startsAt" type="datetime-local" required/></Field><Button disabled={busy}>Reprogramar cita</Button></form>
     <form onSubmit={submit(async()=>{await request(`appointments/${selected.id}/cancel`,"POST",{});setSelected(null);await refresh();})}><label className="check"><input type="checkbox" required/>Confirmo cancelar esta cita</label><Button variant="secondary" disabled={busy}>Cancelar cita</Button></form></>}
@@ -109,7 +111,7 @@ export function AdminPanel(){
      {error&&<p role="alert" className="form-message">{error}</p>}
      <div className="actions"><Button disabled={busy}>{busy?"Guardando…":"Guardar paciente"}</Button><Button type="button" variant="secondary" onClick={()=>{setPatientOpen(false);setError("");}}>Cancelar</Button>{patient&&<Button type="button" variant="secondary" className="danger" disabled={busy||patientPending>0} title={patientPending>0?"Tiene citas pendientes":undefined} onClick={()=>{if(!window.confirm(`¿Eliminar a ${patient.name}? Se borran sus datos personales y no se puede deshacer.`))return;void run(async()=>{await request(`patients/${patient.id}`,"DELETE",undefined,patient.version);await loadPatients();setPatientOpen(false);setPatient(null);setMessage("Paciente eliminado.");});}}>Eliminar paciente</Button>}</div>
      {patient&&patientPending>0&&<p className="muted">No se puede eliminar: tiene {patientPending} {patientPending===1?"cita pendiente":"citas pendientes"}. Cancélalas antes.</p>}
-     {patient&&<section><h3>Historial de {patient.name}</h3>{history.map(a=><p key={a.id}>{fmt(a.startsAt)} · {a.status}</p>)}{!history.length&&<p>Sin citas registradas.</p>}{historyCursor&&<Button type="button" variant="secondary" onClick={()=>void run(()=>openPatient(patient.id,historyCursor))}>Siguiente página de historial</Button>}</section>}
+     {patient&&<section><h3>Historial de {patient.name}</h3>{history.map(a=><p key={a.id}>{fmt(a.startsAt)} · <AppointmentStatusBadge status={a.status}/></p>)}{!history.length&&<p>Sin citas registradas.</p>}{historyCursor&&<Button type="button" variant="secondary" onClick={()=>void run(()=>openPatient(patient.id,historyCursor))}>Siguiente página de historial</Button>}</section>}
     </form>
    </Modal>}
   </section>}
