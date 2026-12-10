@@ -147,3 +147,12 @@ La rejilla adapta el número de días por fila a tarjetas de al menos 22 rem
 (o el ancho disponible en móvil), evitando estrecharlas en escritorio.
 Se mantienen etiquetas accesibles, errores, panel horario y validaciones.
 Solo revisión estática del código y diff; sin ejecución ni capturas.
+
+## Casillas de jornada — NO PROBADO
+
+Abierto/Cerrado y Tarde usan casillas nativas con la clase `check` existente,
+etiquetas accesibles por día y área de etiqueta de al menos 44 px. Conservan
+la fila compacta, el foco y los colores existentes. Tarde sigue deshabilitada
+si el día está cerrado. Sin cambios en estado, horas, validación ni guardado;
+el interruptor de zona horaria no cambia. Sin pruebas ni capturas por orden
+de Juan. Sustituye los switches diarios descritos en las fases anteriores.

@@ -118,10 +118,8 @@ dialog.modal{padding:0;border:0;background:var(--panel);color:var(--foreground);
 .working-day-spans .working-period-badge{display:inline-flex;align-items:center;border:1px solid;border-radius:9999px;padding:.125rem .625rem;font-size:.75rem;font-weight:600;line-height:1.25rem}
 .working-day-spans .working-period-morning{background:#fef3c7;border-color:#fcd34d;color:#78350f}
 .working-day-spans .working-period-afternoon{background:#dbeafe;border-color:#93c5fd;color:#1e3a8a}
-.working-day-toggles{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:nowrap;margin-bottom:.75rem}
-.working-day .timezone-switch{gap:.5rem;min-height:44px;white-space:nowrap}
-.working-day .timezone-switch-track{width:2.5rem;height:1.5rem}
-.working-day .timezone-switch-thumb{width:1rem;height:1rem}
-.working-day .timezone-switch[aria-checked=true] .timezone-switch-thumb{transform:translateX(1rem)}
+.working-day-controls{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:nowrap;margin-bottom:.75rem}
+.working-day-controls .check{align-items:center;gap:.5rem;min-height:44px;margin:0;white-space:nowrap}
+.working-day-controls .check input{margin-top:0}
 .working-day-spans>p{margin:0}
 .time-picker-empty{padding:0 1rem 1rem;margin:0;font-size:.875rem;color:var(--muted)}

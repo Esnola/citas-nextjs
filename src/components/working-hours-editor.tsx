@@ -107,17 +107,13 @@ export function WorkingHoursEditor({onSaved}:{onSaved?:()=>void}){
     const morningEnd=clockMinutes(day.spans[0].endTime),afternoonStart=clockMinutes(day.spans[1]?.startTime??"");
     return <fieldset key={day.weekday} className="working-day" disabled={busy||!schedule.canEdit||unsupported}>
      <legend>{name}</legend>
-     <div className="working-day-toggles">
-     <button type="button" className="timezone-switch" role="switch" aria-checked={day.open} aria-label={`${name}: abierto`}
-      aria-controls={day.open?`${editorId}-day-${day.weekday}`:undefined}
-      onClick={()=>update(day.weekday,d=>({...d,open:!d.open}))}>
-      <span className="timezone-switch-track" aria-hidden="true"><span className="timezone-switch-thumb"/></span><span>{day.open?"Abierto":"Cerrado"}</span>
-     </button>
-      <button type="button" className="timezone-switch" role="switch" aria-checked={day.afternoon} aria-label={`${name}: tarde`}
+     <div className="working-day-controls">
+      <label className="check"><input type="checkbox" checked={day.open} aria-label={`${name}: abierto`}
+       aria-controls={day.open?`${editorId}-day-${day.weekday}`:undefined}
+       onChange={e=>{const open=e.target.checked;update(day.weekday,d=>({...d,open}));}}/>{day.open?"Abierto":"Cerrado"}</label>
+      <label className="check"><input type="checkbox" checked={day.afternoon} aria-label={`${name}: tarde`}
        disabled={!day.open} aria-controls={day.open&&day.afternoon?`${editorId}-afternoon-${day.weekday}`:undefined}
-       onClick={()=>update(day.weekday,d=>({...d,afternoon:!d.afternoon,spans:d.spans.length>1?d.spans:[...d.spans,{startTime:"",endTime:""}]}))}>
-       <span className="timezone-switch-track" aria-hidden="true"><span className="timezone-switch-thumb"/></span><span>Tarde</span>
-      </button>
+       onChange={e=>{const afternoon=e.target.checked;update(day.weekday,d=>({...d,afternoon,spans:d.spans.length>1?d.spans:[...d.spans,{startTime:"",endTime:""}]}));}}/>Tarde</label>
      </div>
      {day.open?<div id={`${editorId}-day-${day.weekday}`} className="working-day-spans">
       <h4><Badge className="working-period-badge working-period-morning">Mañana</Badge></h4>
