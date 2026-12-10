@@ -1,5 +1,5 @@
 "use client";
-import { cloneElement,isValidElement,useCallback,useEffect,useRef,useState,type FormEvent,type ReactNode,type ReactElement } from "react";
+import { cloneElement,isValidElement,useCallback,useEffect,useId,useRef,useState,type FormEvent,type ReactNode,type ReactElement } from "react";
 import { Temporal } from "@js-temporal/polyfill";
 import { Button } from "@/components/ui/button";
 import { AppointmentStatusBadge } from "@/components/appointment-status-badge";
@@ -10,7 +10,7 @@ type Appointment={id:string;patientId:number;patientName:string;email:string;pho
 type Block={id:string;resourceId:string;startsAt:string;endsAt:string;reason:string|null};
 type Patient={id:number;name:string;email:string;phoneE164:string;timezone:string;active:boolean;version:number};
 type Rule={weekday:number;startTime:string;endTime:string;active:boolean};
-type Settings={version:number;clinicName:string;clinicAddress:string;clinicPhone:string|null;timezone:string;durationMinutes:number;minNoticeMinutes:number;maxHorizonDays:number;cancellationWindowHours:number;reminderHours:number;reminderDays:number;emailEnabled:boolean;whatsappEnabled:boolean;bookingEnabled:boolean};
+type Settings={version:number;clinicName:string;clinicAddress:string;timezone:string;durationMinutes:number;minNoticeMinutes:number;maxHorizonDays:number;cancellationWindowHours:number;reminderHours:number;reminderDays:number;emailEnabled:boolean;whatsappEnabled:boolean;bookingEnabled:boolean};
 type Agenda={timezone:string;appointments:Appointment[];blocks:Block[];hours:{resourceId:string;startsAt:string;endsAt:string}[];truncated:boolean};
 type PatientChannels=Record<"email"|"whatsapp",{enabled:boolean;optedOut:boolean}>;
 const patientOrderKey="citas:admin:patient-order";
@@ -21,7 +21,10 @@ async function request(path:string,method="GET",body?:unknown,version?:number,si
  if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(`${e.error?.code??r.status}: ${e.error?.message??"No se ha guardado. Actualiza y revisa los datos."}`);}
  return r.status===204?{}:await r.json();
 }
-function Field({label,children}:{label:string;children:ReactNode}){return <label>{label}{isValidElement(children)?cloneElement(children as ReactElement<{"aria-label"?:string}>,{"aria-label":label}):children}</label>;}
+function Field({label,help,children}:{label:string;help?:string;children:ReactNode}){
+ const helpId=useId();
+ return <label>{label}{isValidElement(children)?cloneElement(children as ReactElement<{"aria-label"?:string;"aria-describedby"?:string}>,{"aria-label":label,...(help?{"aria-describedby":helpId}:{})}):children}{help&&<small id={helpId} className="block font-normal">{help}</small>}</label>;
+}
 function text(data:FormData,key:string){return String(data.get(key)??"");}
 function utc(local:string,zone:string){return Temporal.PlainDateTime.from(local).toZonedDateTime(zone,{disambiguation:"reject"}).toInstant().toString({smallestUnit:"millisecond"});}
 function local(iso:string,zone:string){return Temporal.Instant.from(iso).toZonedDateTimeISO(zone).toPlainDateTime().toString({smallestUnit:"minute"});}
@@ -175,24 +178,23 @@ export function AdminPanel(){
    </Modal>}
   </section>}
   {tab==="settings"&&settings&&<section className="booking-panel"><h2>Configuración de la clínica</h2><p className="notice">La versión protege contra cambios simultáneos. Los ajustes no reinterpretan citas existentes. Las credenciales y gates de transporte se gestionan fuera de esta pantalla.</p><form onSubmit={submit(async d=>{
-   const payload={...settings,clinicName:text(d,"clinicName"),clinicAddress:text(d,"clinicAddress"),clinicPhone:text(d,"clinicPhone")||null,customTimezone,timezone:customTimezone?text(d,"timezone"):"Europe/Madrid",durationMinutes:Number(text(d,"duration")),minNoticeMinutes:Number(text(d,"notice")),maxHorizonDays:Number(text(d,"horizon")),cancellationWindowHours:Number(text(d,"cancel")),reminderHours:Number(text(d,"reminderHours")),reminderDays:Number(text(d,"reminderDays")),emailEnabled:d.has("emailEnabled"),whatsappEnabled:d.has("whatsappEnabled"),bookingEnabled:d.has("bookingEnabled")};
+   const payload={...settings,clinicName:text(d,"clinicName"),clinicAddress:text(d,"clinicAddress"),customTimezone,timezone:customTimezone?text(d,"timezone"):"Europe/Madrid",durationMinutes:Number(text(d,"duration")),minNoticeMinutes:Number(text(d,"notice")),maxHorizonDays:Number(text(d,"horizon")),cancellationWindowHours:Number(text(d,"cancel")),reminderHours:Number(text(d,"reminderHours")),reminderDays:Number(text(d,"reminderDays")),emailEnabled:d.has("emailEnabled"),whatsappEnabled:d.has("whatsappEnabled"),bookingEnabled:d.has("bookingEnabled")};
    const {version,...input}=payload;const out=await request("settings","PUT",input,version);setSettings(await request("settings"));await refresh();setMessage(`Configuración guardada; recordatorio obligatorio de 2 horas conservado. ${out.affectedAppointments} citas futuras conservadas. ${out.warnings.join(" ")}`);
   })}>
    <div className="settings-fields">
     <Field label="Nombre de clínica"><input name="clinicName" defaultValue={settings.clinicName} maxLength={100}/></Field>
     <Field label="Dirección"><input name="clinicAddress" defaultValue={settings.clinicAddress} maxLength={500}/></Field>
-    <Field label="WhatsApp del centro (teléfono internacional)"><input name="clinicPhone" defaultValue={settings.clinicPhone??""} type="tel" placeholder="+34…"/></Field>
     <label className="check"><input type="checkbox" checked={customTimezone} onChange={e=>setCustomTimezone(e.target.checked)} aria-expanded={customTimezone} aria-controls="clinic-custom-timezone"/>Personalizar zona horaria (por defecto Europe/Madrid)</label>
     {customTimezone&&<Field label="Zona horaria personalizada"><input id="clinic-custom-timezone" name="timezone" defaultValue={settings.timezone||"Europe/Madrid"} required/></Field>}
-    <Field label="Duración global (minutos)"><input name="duration" type="number" min="5" max="480" defaultValue={settings.durationMinutes} required/></Field>
-    <Field label="Antelación mínima (minutos)"><input name="notice" type="number" min="0" defaultValue={settings.minNoticeMinutes} required/></Field>
-    <Field label="Horizonte (días)"><input name="horizon" type="number" min="1" max="365" defaultValue={settings.maxHorizonDays} required/></Field>
-    <Field label="Ventana de cancelación (horas)"><input name="cancel" type="number" min="0" max="720" defaultValue={settings.cancellationWindowHours} required/></Field>
+    <Field label="Duración global (minutos)" help="Minutos que ocupa cada nueva cita. Las citas ya guardadas conservan su duración."><input name="duration" type="number" min="5" max="480" defaultValue={settings.durationMinutes} required/></Field>
+    <Field label="Antelación mínima (minutos)" help="Tiempo mínimo desde ahora hasta el inicio al reservar o reprogramar. La creación manual forzada puede omitirlo."><input name="notice" type="number" min="0" defaultValue={settings.minNoticeMinutes} required/></Field>
+    <Field label="Horizonte (días)" help="Máximo de días desde ahora para reservar o reprogramar, según la zona horaria de la clínica."><input name="horizon" type="number" min="1" max="365" defaultValue={settings.maxHorizonDays} required/></Field>
+    <Field label="Ventana de cancelación (horas)" help="Horas de antelación exigidas al paciente para cancelar o cambiar una cita. El administrador no está sujeto a este plazo."><input name="cancel" type="number" min="0" max="720" defaultValue={settings.cancellationWindowHours} required/></Field>
     <Field label="Recordatorio: horas antes (1 a 8)"><select name="reminderHours" defaultValue={settings.reminderHours}>{Array.from({length:8},(_,i)=>i+1).map(n=><option key={n} value={n}>{n} {n===1?"hora":"horas"}</option>)}</select></Field>
     <Field label="Recordatorio: días antes (1 a 7)"><select name="reminderDays" defaultValue={settings.reminderDays}>{Array.from({length:7},(_,i)=>i+1).map(n=><option key={n} value={n}>{n} {n===1?"día":"días"}</option>)}</select></Field>
    </div>
    <p className="muted">Siempre se conserva el recordatorio obligatorio de 2 horas, además de las horas y días seleccionados. Los cambios se aplican a nuevos avisos; las citas ya creadas conservan su programación.</p>
-   <p className="muted">Los avisos del centro usan su WhatsApp configurado. El correo del centro se configura en el entorno del servidor (CLINIC_NOTICE_EMAIL), no en esta pantalla. Los permisos de envío se mantienen.</p>
+   <p className="muted">El WhatsApp del centro se obtiene de la instancia Wawp conectada. Si no se puede resolver, el servidor puede definir CLINIC_NOTICE_WHATSAPP. El correo usa CLINIC_NOTICE_EMAIL. Los permisos de envío se mantienen.</p>
    <div className="settings-fields">{(["emailEnabled","whatsappEnabled","bookingEnabled"] as const).map((k,i)=><label className="check" key={k}><input name={k} type="checkbox" defaultChecked={settings[k]}/>{["Canal correo disponible","Canal WhatsApp disponible","Reservas públicas habilitadas (solo tras validar operación real)"][i]}</label>)}</div>
    <div className="actions"><Button disabled={busy}>Guardar configuración</Button></div>
   </form></section>}

@@ -21,7 +21,7 @@ export const rulesInput=z.strictObject({resourceId:uuid,rules:z.array(rule).max(
  }
 });
 export const settingsInput=z.strictObject({
- clinicName:z.string().trim().max(100),clinicAddress:z.string().max(500),clinicPhone:phone.nullable(),
+ clinicName:z.string().trim().max(100),clinicAddress:z.string().max(500),
  customTimezone:z.boolean(),timezone:timezone.default("Europe/Madrid"),
  durationMinutes:z.number().int().min(5).max(480),minNoticeMinutes:z.number().int().min(0).max(525600),
  maxHorizonDays:z.number().int().min(1).max(365),cancellationWindowHours:z.number().int().min(0).max(720),
@@ -149,7 +149,7 @@ export async function getSettings(pool:Pool,actor:Actor){
   const s=await repo.settings(c);
   const hours=s.reminder_offsets_minutes.find(n=>n!==120&&n>=60&&n<=480&&n%60===0)??120;
   const days=s.reminder_offsets_minutes.find(n=>n>=1440&&n<=10080&&n%1440===0)??1440;
-  return {version:s.version,clinicName:s.clinic_name,clinicAddress:s.clinic_address,clinicPhone:s.clinic_phone,timezone:s.timezone,durationMinutes:s.appointment_duration_minutes,minNoticeMinutes:s.min_notice_minutes,maxHorizonDays:s.max_horizon_days,cancellationWindowHours:s.cancellation_window_hours,reminderHours:hours/60,reminderDays:days/1440,emailEnabled:s.email_enabled,whatsappEnabled:s.whatsapp_enabled,bookingEnabled:s.booking_enabled};
+  return {version:s.version,clinicName:s.clinic_name,clinicAddress:s.clinic_address,timezone:s.timezone,durationMinutes:s.appointment_duration_minutes,minNoticeMinutes:s.min_notice_minutes,maxHorizonDays:s.max_horizon_days,cancellationWindowHours:s.cancellation_window_hours,reminderHours:hours/60,reminderDays:days/1440,emailEnabled:s.email_enabled,whatsappEnabled:s.whatsapp_enabled,bookingEnabled:s.booking_enabled};
  }finally{c.release();}
 }
 export async function saveSettings(pool:Pool,actor:Actor,input:unknown,expected:number){
@@ -158,7 +158,7 @@ export async function saveSettings(pool:Pool,actor:Actor,input:unknown,expected:
   const zone=v.customTimezone?v.timezone:"Europe/Madrid";
   if(s.timezone!==zone&&await warnings(c))fail("TIMEZONE_CHANGE_REQUIRES_REVIEW");
   const offsets=[...new Set([120,v.reminderHours*60,v.reminderDays*1440])].sort((a,b)=>a-b);
-  await c.query(`UPDATE app_settings SET clinic_name=$1,clinic_address=$2,clinic_phone=$3,timezone=$4,appointment_duration_minutes=$5,min_notice_minutes=$6,max_horizon_days=$7,cancellation_window_hours=$8,reminder_offsets_minutes=$9,email_enabled=$10,whatsapp_enabled=$11,booking_enabled=$12,version=version+1,updated_at=clock_timestamp() WHERE id=1`,[v.clinicName,v.clinicAddress,v.clinicPhone,zone,v.durationMinutes,v.minNoticeMinutes,v.maxHorizonDays,v.cancellationWindowHours,offsets,v.emailEnabled,v.whatsappEnabled,v.bookingEnabled]);
+  await c.query(`UPDATE app_settings SET clinic_name=$1,clinic_address=$2,timezone=$3,appointment_duration_minutes=$4,min_notice_minutes=$5,max_horizon_days=$6,cancellation_window_hours=$7,reminder_offsets_minutes=$8,email_enabled=$9,whatsapp_enabled=$10,booking_enabled=$11,version=version+1,updated_at=clock_timestamp() WHERE id=1`,[v.clinicName,v.clinicAddress,zone,v.durationMinutes,v.minNoticeMinutes,v.maxHorizonDays,v.cancellationWindowHours,offsets,v.emailEnabled,v.whatsappEnabled,v.bookingEnabled]);
   await repo.audit(c,actor.id,"settings.saved","1","app_settings");
   return {version:s.version+1,reminderOffsetsMinutes:offsets,affectedAppointments:await warnings(c),warnings:(!v.emailEnabled&&!v.whatsappEnabled)?["CHANNELS_PAUSED_NO_NOTIFICATIONS"]:[]};
  });

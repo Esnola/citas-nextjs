@@ -24,6 +24,7 @@ export const envSchema = z.object({
   WAWP_INSTANCE_ID: optional, WAWP_ACCESS_TOKEN: optional, WAWP_WEBHOOK_SECRET: optional,
   CLINIC_NOTICE_EMAIL: optional.refine(v=>!v||z.email().max(254).safeParse(v).success)
     .transform(v=>v.toLowerCase()),
+  CLINIC_NOTICE_WHATSAPP: optional.refine(v=>!v||/^\+[1-9]\d{7,14}$/.test(v)),
   N8N_CONVERSATIONS_SYNC_WEBHOOK_URL: optional,
   N8N_DISPATCH_WEBHOOK_URL: optional,
   N8N_WEBHOOK_SECRET: optional,N8N_CALLBACK_SECRET: optional,N8N_CALLBACK_PREVIOUS_SECRET: optional,

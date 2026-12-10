@@ -55,11 +55,11 @@ async function lock(c:PoolClient,id:string,v:z.infer<typeof correlation>){
  return {n,a};
 }
 async function eligible(c:PoolClient,n:Notification){
- const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean(),clinic_phone:z.string().nullable()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled,clinic_phone FROM app_settings WHERE id=1")).rows[0]);
+ const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
  if(!settings[n.channel==="email"?"email_enabled":"whatsapp_enabled"])return "channel_disabled";
  if(n.cancel_requested_at)return "appointment_changed";
  if(z.object({clinicSettingsRecipient:z.literal(true)}).safeParse(n.payload).success){
-  if(!isCurrentClinicRecipient(settings,n.channel,n.recipient))return "clinic_contact_changed";
+  if(!await isCurrentClinicRecipient(settings,n.channel,n.recipient))return "clinic_contact_changed";
  }
  if((["confirmation","reschedule","cancellation"].includes(n.kind) || (n.kind==="reminder" && n.rendered_content)) && !env().MESSAGE_TEMPLATES_ENABLED)return "message_templates_gate_closed";
  if(n.kind==="conversation_reply" && (!n.conversation_id || !await conversationSendEligible(c,n.conversation_id)))return "conversation_reply_not_eligible";
@@ -145,8 +145,8 @@ async function incident(c:PoolClient,n:Notification,code:string){
  // Durable admin alert, without recursively dispatching alerts about failed alerts.
  await c.query("INSERT INTO audit_events(system_actor,action,entity,entity_id,changes) VALUES('notifications','notification.incident','notification',$1,$2)",[n.id,{code}]);
  if(n.kind!=="system_alert"){
-  const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean(),clinic_phone:z.string().nullable()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled,clinic_phone FROM app_settings WHERE id=1")).rows[0]);
-  for(const target of clinicRecipients(settings)){
+  const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
+  for(const target of await clinicRecipients(settings)){
    const hash=createHash("sha256").update(target.recipient).digest("hex");
    await c.query(`INSERT INTO notifications(kind,channel,recipient,template,payload,scheduled_for,dedupe_key)
     VALUES('system_alert',$1,$2,'system_alert',$3,clock_timestamp(),$4) ON CONFLICT(dedupe_key) DO NOTHING`,

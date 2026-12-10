@@ -15,7 +15,7 @@ export async function queueOperational(pool:Pool,type:"daily_digest"|"system_ale
   await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["ops:"+v.eventId]);
   const old=(await c.query("SELECT body_hash,result FROM integration_inbox WHERE source='n8n' AND event_id=$1",[v.eventId])).rows[0];
   if(old){if(old.body_hash!==hash)fail("EVENT_ID_CONFLICT",409);return old.result as {queued:number};}
-  const settings=z.object({timezone:z.string(),email_enabled:z.boolean(),whatsapp_enabled:z.boolean(),clinic_phone:z.string().nullable()}).parse((await c.query("SELECT timezone,email_enabled,whatsapp_enabled,clinic_phone FROM app_settings WHERE id=1")).rows[0]);
+  const settings=z.object({timezone:z.string(),email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT timezone,email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
   const now=z.object({now:z.date()}).parse((await c.query("SELECT clock_timestamp() AS now")).rows[0]).now;
   const today=format(new TZDate(now,settings.timezone),"yyyy-MM-dd");
   let count=0;
@@ -25,7 +25,7 @@ export async function queueOperational(pool:Pool,type:"daily_digest"|"system_ale
    count=z.object({count:z.number()}).parse((await c.query("SELECT count(*)::int AS count FROM appointments WHERE status='confirmed' AND starts_at>=$1 AND starts_at<$2",[start,end])).rows[0]).count;
   }
   let queued=0;
-  for(const target of clinicRecipients(settings)){
+  for(const target of await clinicRecipients(settings)){
    // One incident alert/destination/hour prevents recursive alert storms.
    const scope=type==="daily_digest"?today:format(new TZDate(now,"UTC"),"yyyy-MM-dd-HH");
    const hash=createHash("sha256").update(target.recipient).digest("hex");

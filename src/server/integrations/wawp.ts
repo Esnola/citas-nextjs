@@ -7,6 +7,28 @@ export type WawpConfig = {instanceId:string;accessToken:string;webhookSecret:str
 export function wawpConfigured(c:WawpConfig) {
   return !!c.instanceId.trim() && !!c.accessToken.trim() && c.webhookSecret.length>=48;
 }
+// Public contract: https://api.wawp.net/en/docs/v2/session/info
+// Read identity only. Never persist profile/config, log bodies or put credentials in URLs.
+export async function wawpOwnPhone(c:Pick<WawpConfig,"instanceId"|"accessToken">,fetcher:typeof fetch=fetch):Promise<string|null>{
+  if(!c.instanceId.trim()||!c.accessToken.trim())return null;
+  try{
+    const response=await fetcher("https://api.wawp.net/v2/session/info",{
+      method:"POST",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(3000),
+      headers:{"content-type":"application/json","accept":"application/json"},
+      body:JSON.stringify({instance_id:c.instanceId,access_token:c.accessToken}),
+    });
+    if(!response.ok){await response.body?.cancel();return null;}
+    const reader=response.body?.getReader();if(!reader)return null;
+    const parts:Uint8Array[]=[];let size=0;
+    for(;;){
+      const r=await reader.read();if(r.done)break;size+=r.value.length;
+      if(size>32768){await reader.cancel();return null;}parts.push(r.value);
+    }
+    const parsed=z.object({status:z.literal("WORKING"),me:z.object({id:z.string().regex(/^[1-9]\d{7,14}@c\.us$/)})})
+      .safeParse(JSON.parse(Buffer.concat(parts).toString("utf8")));
+    return parsed.success?"+"+parsed.data.me.id.split("@")[0]:null;
+  }catch{return null;} // No provider errors, tokens or identity in logs.
+}
 type Dispatch = {recipient:string;kind:string;rendered?:unknown;variables:Record<string,unknown>};
 // Same native list contract as citaswawp and phase4b protocol.wawp. No fallback
 // second send after an ambiguous list response.

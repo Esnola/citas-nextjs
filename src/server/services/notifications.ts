@@ -22,7 +22,7 @@ function clinicMessage(a:Appointment,s:Settings,intro:string):RenderedContent{
 export async function enqueueChangeRequest(c:PoolClient,a:Appointment,s:Settings,eventId:string,now:Date){
  const rendered=clinicMessage(a,s,"Solicitud de cambio de cita.");
  // Enqueue only; the dispatcher rechecks center config, channel and exact allowlist.
- for(const target of clinicRecipients(s,false)){
+ for(const target of await clinicRecipients(s,false)){
   const hash=createHash("sha256").update(target.recipient).digest("hex");
   await c.query(`INSERT INTO notifications(appointment_id,event_id,kind,channel,recipient,clinic_contact_id,template,
    payload,scheduled_for,dedupe_key,rendered_content,template_version)
@@ -51,7 +51,7 @@ export async function enqueue(c:PoolClient,a:Appointment,s:Settings,eventId:stri
    if(at>=now) jobs.push({channel,recipient:channel==="email"?a.email_snapshot:a.phone_snapshot,patientId:a.patient_id,contactId:null,kind:"reminder",offset,at});
   }
  }
- for(const target of clinicRecipients(s))jobs.push({channel:target.channel,recipient:target.recipient,patientId:null,contactId:null,kind:"clinic_notice",offset:null,at:now});
+ for(const target of await clinicRecipients(s))jobs.push({channel:target.channel,recipient:target.recipient,patientId:null,contactId:null,kind:"clinic_notice",offset:null,at:now});
  for(const job of jobs){
   const hash=createHash("sha256").update(job.recipient).digest("hex");
   const key=`appointment:${a.id}:event:${eventId}:${job.kind}:${job.channel}:${hash}:${job.offset??"now"}`;

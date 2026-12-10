@@ -67,7 +67,7 @@ export async function availability(pool:Pool,input:unknown){
 }
 export async function publicReadiness(pool:Pool){
  const c=await pool.connect();
- try{const s=await repo.settings(c);return {enabled:s.booking_enabled&&clinicRecipients(s).length>0&&(s.email_enabled||s.whatsapp_enabled),channels:[...(s.email_enabled?["email" as const]:[]),...(s.whatsapp_enabled?["whatsapp" as const]:[])]};}finally{c.release();}
+ try{const s=await repo.settings(c);return {enabled:s.booking_enabled&&(await clinicRecipients(s)).length>0&&(s.email_enabled||s.whatsapp_enabled),channels:[...(s.email_enabled?["email" as const]:[]),...(s.whatsapp_enabled?["whatsapp" as const]:[])]};}finally{c.release();}
 }
 async function authorizedChannels(c:PoolClient,s:repo.Settings,patientId:number,channels:("email"|"whatsapp")[]){
  const preferences=z.array(z.object({channel,enabled:z.boolean(),opted_out_at:z.date().nullable(),consent_record_id:z.uuid().nullable()})).parse((await c.query("SELECT channel,enabled,opted_out_at,consent_record_id FROM patient_contact_preferences WHERE user_id=$1",[patientId])).rows);
@@ -80,7 +80,7 @@ async function usable(c:PoolClient,s:repo.Settings,actor:Actor,channels:("email"
  if(!p.name?.trim()||!p.phone_e164||!p.emailVerified) fail("PROFILE_INCOMPLETE",422);
  const active=await authorizedChannels(c,s,actor.id,channels);
  if(!active.length||active.length!==channels.length) fail("NO_USABLE_CHANNEL",422);
- if(!s.booking_enabled||!clinicRecipients(s).length) fail("BOOKING_CLOSED",503);
+ if(!s.booking_enabled||!(await clinicRecipients(s)).length) fail("BOOKING_CLOSED",503);
  return p;
 }
 function own(a:repo.Appointment|null,actor:Actor):asserts a is repo.Appointment{if(!a||(a.patient_id!==actor.id&&actor.role!=="admin"))fail("NOT_FOUND",404);}
