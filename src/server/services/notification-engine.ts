@@ -51,7 +51,7 @@ async function eligible(c:PoolClient,n:Notification){
  const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
  if(!settings[n.channel==="email"?"email_enabled":"whatsapp_enabled"])return "channel_disabled";
  if(n.cancel_requested_at)return "appointment_changed";
- if(["confirmation","reschedule","cancellation"].includes(n.kind) && !env().MESSAGE_TEMPLATES_ENABLED)return "message_templates_gate_closed";
+ if((["confirmation","reschedule","cancellation"].includes(n.kind) || (n.kind==="reminder" && n.rendered_content)) && !env().MESSAGE_TEMPLATES_ENABLED)return "message_templates_gate_closed";
  if(n.kind==="conversation_reply" && (!n.conversation_id || !await conversationSendEligible(c,n.conversation_id)))return "conversation_reply_not_eligible";
  if(n.patient_id){
   const p=z.object({enabled:z.boolean(),opted_out_at:z.date().nullable()}).optional().parse((await c.query("SELECT enabled,opted_out_at FROM patient_contact_preferences WHERE user_id=$1 AND channel=$2",[n.patient_id,n.channel])).rows[0]);
@@ -78,13 +78,13 @@ export async function claim(pool:Pool,enabled=true){
    WHERE s.id=1 AND n.status IN ('pending','failed') AND n.terminal_at IS NULL AND n.cancel_requested_at IS NULL
    AND n.attempts<n.max_attempts AND n.scheduled_for<=clock_timestamp() AND (n.next_attempt_at IS NULL OR n.next_attempt_at<=clock_timestamp())
    AND CASE WHEN n.channel='email' THEN s.email_enabled ELSE s.whatsapp_enabled END
-   AND (n.kind NOT IN ('confirmation','reschedule','cancellation') OR $1::boolean)
+   AND ((n.kind NOT IN ('confirmation','reschedule','cancellation') AND NOT(n.kind='reminder' AND n.rendered_content IS NOT NULL)) OR $1::boolean)
    AND (n.kind<>'conversation_reply' OR $2::boolean)
    ORDER BY n.scheduled_for,n.id LIMIT 25 FOR UPDATE OF n SKIP LOCKED`,[env().MESSAGE_TEMPLATES_ENABLED,env().CONVERSATION_REPLIES_ENABLED])).rows);
   const claims=[];
   for(const n of rows){
    // Do not claim new transports while their independent gates are closed.
-   if(n.kind==="conversation_reply" ? !env().CONVERSATION_REPLIES_ENABLED : ["confirmation","reschedule","cancellation"].includes(n.kind) && !env().MESSAGE_TEMPLATES_ENABLED)continue;
+   if(n.kind==="conversation_reply" ? !env().CONVERSATION_REPLIES_ENABLED : (["confirmation","reschedule","cancellation"].includes(n.kind) || (n.kind==="reminder" && n.rendered_content)) && !env().MESSAGE_TEMPLATES_ENABLED)continue;
    const id=randomUUID(),token=randomUUID(),number=n.claims_count+1;
    await c.query("INSERT INTO notification_attempts(id,notification_id,attempt_no,lock_token,outcome) VALUES($1,$2,$3,$4,'claimed')",[id,n.id,number,token]);
    const updated=notification.parse((await c.query(`UPDATE notifications SET status='sending',claims_count=$2,current_attempt_id=$3,lock_token=$4,

@@ -23,11 +23,37 @@ function conversationProtocol(crypto, p) {
     const id = typeof m.id === 'string' ? m.id : m.id?._serialized;
     if (!printableId(id) || !id.startsWith(String(m.fromMe) + '_' + chat + '_')) err('WAWP_MESSAGE_ID_UNKNOWN');
     if (typeof m.id === 'object' && (m.id.fromMe !== m.fromMe || m.id.remote !== chat)) err('WAWP_MESSAGE_ID_MISMATCH');
+    // Selection paths observed in citaswawp's controller. Do not read quoted
+    // listMessage rows: those are the original menu, not the selected response.
+    const at = path => path.split('.').reduce((v,k)=>v && typeof v==='object'?v[k]:undefined,m);
+    const idPaths = [
+      'listResponse.singleSelectReply.selectedRowId','listResponse.singleSelectReply.selectedRowID',
+      'listResponse.selectedRowId','listResponse.selectedRowID','selectedRowId','selectedRowID','rowId','rowID',
+      '_data.listResponse.singleSelectReply.selectedRowId','_data.listResponse.singleSelectReply.selectedRowID',
+      '_data.listResponse.selectedRowId','_data.listResponse.selectedRowID','_data.selectedRowId','_data.selectedRowID',
+      '_data.Message.listResponseMessage.singleSelectReply.selectedRowId','_data.Message.listResponseMessage.singleSelectReply.selectedRowID',
+      '_data.RawMessage.listResponseMessage.singleSelectReply.selectedRowId','_data.RawMessage.listResponseMessage.singleSelectReply.selectedRowID',
+    ];
+    const ids=[...new Set(idPaths.map(at).filter(x=>typeof x==='string' && x.trim()).map(x=>x.trim()))];
+    if(ids.length>1)err('WAWP_SELECTION_CONFLICT');
+    const selectedRowId=ids[0];
+    if(selectedRowId && (!/^[\x21-\x7e]{1,160}$/.test(selectedRowId) || m.fromMe))err('WAWP_SELECTION_INVALID');
+    const titlePaths = [
+      'listResponse.singleSelectReply.title','listResponse.title','selectedRowTitle','selectedRowtitle',
+      '_data.listResponse.singleSelectReply.title','_data.listResponse.title','_data.selectedRowTitle','_data.selectedRowtitle',
+      '_data.Message.listResponseMessage.title','_data.RawMessage.listResponseMessage.title',
+    ];
+    const title=titlePaths.map(at).find(x=>typeof x==='string' && x.trim());
+    // A title without a rowId is display-only, never a numeric fallback/action.
+    const selectionType=['list_response','listResponse'].includes(m.type);
+    const selection=!!selectedRowId || selectionType || title!==undefined || !!m.listResponse || !!m._data?.listResponse;
+    const text=selection?(title || (typeof m.body==='string'?m.body:'') || '[Selección de lista sin identificador]'):m.body;
     // No media downloads, filenames, location, vCards, attachments or raw payloads.
-    const textual = !m.hasMedia && (m.type === 'chat' || m.type === undefined) && typeof m.body === 'string';
-    if (textual && m.body.length > 10000) err('WAWP_MESSAGE_TOO_LONG');
+    const textual = !m.hasMedia && (selection || m.type === 'chat' || m.type === undefined) && typeof text === 'string';
+    if (textual && text.length > 10000) err('WAWP_MESSAGE_TOO_LONG');
     return {externalMessageId: id, chatId: chat, fromMe: m.fromMe,
-      body: textual ? m.body : '', type: textual ? 'chat' : 'unsupported',
+      body: textual ? text : '', type: textual && (!selection || selectedRowId) ? 'chat' : 'unsupported',
+      ...(selectedRowId?{selectedRowId}:{}),
       sentAt: new Date(m.timestamp * 1000).toISOString()};
   }
   function webhook(event, expectedSession) {

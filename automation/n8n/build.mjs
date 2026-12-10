@@ -72,7 +72,7 @@ if (d.channel === 'email') {
   if ($env.CITAS_SMTP_15S_VERIFIED !== 'true') throw new Error('SMTP_15S_GATE_CLOSED');
   if (!p.validEmail($env.CITAS_SMTP_FROM)) throw new Error('SMTP_FROM_REQUIRED');
 }
-return [{json:{d,...p.authorize(d,$env.CITAS_N8N_TO_NEXT_HMAC_SECRET)}}];`);
+return [{json:{d,wawp:d.channel==='whatsapp'?p.wawp(d):null,...p.authorize(d,$env.CITAS_N8N_TO_NEXT_HMAC_SECRET)}}];`);
 const auth = http('Authorize');
 auth.retryOnFail = false;
 auth.onError = 'continueRegularOutput';
@@ -89,10 +89,10 @@ const email = {
 };
 const wawp = http('Wawp one call', true);
 wawp.parameters = {
-  ...wawp.parameters, url: 'https://api.wawp.net/v2/send/text',
+  ...wawp.parameters, url: "={{ 'https://api.wawp.net' + $('Prepare dispatch').first().json.wawp.path }}",
   authentication: 'genericCredentialType', genericAuthType: 'httpCustomAuth',
   sendHeaders: false, sendBody: true, contentType: 'json', specifyBody: 'json',
-  jsonBody: "={{ ({chatId:$('Prepare dispatch').first().json.d.recipient.slice(1)+'@c.us',message:$('Prepare dispatch').first().json.d.message,message_type:['confirmation','cancellation','reschedule'].includes($('Prepare dispatch').first().json.d.kind)?'transactional':'notification',respect_opt_out:true}) }}",
+  jsonBody: "={{ $('Prepare dispatch').first().json.wawp.body }}",
 };
 // Raw body is a string: n8n 2.49.5 spreads it into character keys when merging Custom Auth.
 // JSON body is parsed into an object before credential.body is merged (no secret in Code nodes).

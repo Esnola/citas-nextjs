@@ -115,6 +115,7 @@ export async function replyConversation(pool: Pool, actor: Actor, id: string, in
 const incomingMessage = z.strictObject({
   externalMessageId: providerId, chatId, fromMe: z.boolean(),
   body: z.string().max(10000), type: z.enum(["chat", "unsupported"]),
+  selectedRowId: z.string().min(1).max(160).regex(/^[\x21-\x7e]+$/).optional(),
   sentAt: z.iso.datetime({offset: true}),
 });
 export const conversationImport = z.strictObject({
@@ -122,21 +123,65 @@ export const conversationImport = z.strictObject({
   source: z.enum(["sync", "webhook"]), requestId: uuid.optional(),
   messages: z.array(incomingMessage).max(20), complete: z.boolean().default(false),
 });
-async function automaticReply(c: PoolClient, convId: string, inboundId: string, text: string, receivedAt: Date, now: Date) {
-  if (!conversationGates().replies || !/^[1-3]$/.test(text.trim()) || +now-+receivedAt>300000) return;
-  const prompts = (await c.query(`SELECT m.id,m.reply_buttons FROM conversation_messages m JOIN notifications n ON n.id=m.notification_id
+async function automaticReply(c: PoolClient, convId: string, inboundId: string, text: string, receivedAt: Date, now: Date, selectedRowId?: string) {
+  if ((!selectedRowId && !/^[1-3]$/.test(text.trim())) || +now-+receivedAt>300000) return;
+  // An explicit rowId must match the saved snapshot. Never infer actions from titles.
+  if (selectedRowId && !/^(reply|confirm|cambiar):[a-f0-9-]{36}\.[1-3]:[a-f0-9-]{36}$/.test(selectedRowId)) return;
+  const prompts = (await c.query(`SELECT m.id,m.reply_buttons,n.appointment_id,n.patient_id,n.id AS notification_id
+    FROM conversation_messages m JOIN notifications n ON n.id=m.notification_id
     WHERE m.conversation_id=$1 AND m.direction='outbound' AND n.accepted_at IS NOT NULL AND n.cancel_requested_at IS NULL
-    AND m.sent_at>clock_timestamp()-interval '24 hours' AND m.sent_at<=$2 AND n.accepted_at<=$2 AND jsonb_array_length(m.reply_buttons)>0
+    AND n.accepted_at>clock_timestamp()-interval '24 hours' AND n.accepted_at<=$2 AND jsonb_array_length(m.reply_buttons)>0
+    AND ($3::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements(m.reply_buttons) b WHERE b->>'rowId'=$3))
+    AND NOT EXISTS(SELECT 1 FROM appointment_message_responses r WHERE r.prompt_id=m.id)
     AND NOT EXISTS(SELECT 1 FROM conversation_messages r WHERE r.reply_to_message_id=m.id AND r.source='app')
-    ORDER BY m.sent_at DESC,m.id DESC LIMIT 2`, [convId,receivedAt])).rows;
+    ORDER BY n.accepted_at DESC,m.id DESC LIMIT 2`, [convId,receivedAt,selectedRowId??null])).rows;
   if (prompts.length !== 1) return;
-  const latest = (await c.query("SELECT id FROM conversation_messages WHERE conversation_id=$1 AND direction='outbound' ORDER BY sent_at DESC,id DESC LIMIT 1", [convId])).rows[0];
-  if (latest?.id !== prompts[0].id) return;
-  const chosen = prompts[0].reply_buttons[Number(text.trim()) - 1] as {reply: string} | undefined;
+  const prompt=prompts[0];
+  // Only the numeric fallback needs the unique latest accepted prompt heuristic.
+  if(!selectedRowId){
+    const latest=(await c.query(`SELECT m.id FROM conversation_messages m JOIN notifications n ON n.id=m.notification_id
+      WHERE m.conversation_id=$1 AND m.direction='outbound' AND n.accepted_at IS NOT NULL AND n.accepted_at<=$2
+      ORDER BY n.accepted_at DESC,m.id DESC LIMIT 1`,[convId,receivedAt])).rows[0];
+    if(latest?.id!==prompt.id)return;
+  }
+  const buttons=renderedContentSchema.shape.buttons.parse(prompt.reply_buttons);
+  const chosen=selectedRowId ? buttons.find(b=>b.rowId===selectedRowId) : buttons[Number(text.trim())-1];
   if (!chosen) return;
-  try { await replyEligibility(c, convId); } catch (e) { if (e instanceof BusinessError) return; throw e; }
-  await queueReply(c, convId, chosen.reply, `auto-reply:${prompts[0].id}`, prompts[0].id);
-  await c.query("UPDATE conversation_messages SET reply_to_message_id=$2 WHERE id=$1", [inboundId, prompts[0].id]);
+  // Phone alone is not identity: the current unambiguous verified patient,
+  // consent, snapshot recipient and appointment owner must all still agree.
+  const patient=(await c.query(`SELECT v.patient_id FROM conversations v JOIN users u ON u.id=v.patient_id
+    JOIN patient_contact_preferences p ON p.user_id=u.id AND p.channel='whatsapp' CROSS JOIN app_settings s
+    WHERE v.id=$1 AND u.id=$2 AND u.active AND u."emailVerified" IS NOT NULL AND u.phone_e164=v.phone
+    AND p.enabled AND p.opted_out_at IS NULL AND s.id=1 AND s.whatsapp_enabled
+    AND (SELECT count(*) FROM users x WHERE x.phone_e164=v.phone AND x.active AND x."emailVerified" IS NOT NULL)=1`,
+  [convId,prompt.patient_id])).rows[0];
+  if(!patient)return;
+  if(chosen.action!=="reply"){
+    if(!prompt.appointment_id || !chosen.rowId ||
+       chosen.rowId!==`${chosen.action}:${prompt.notification_id}.${buttons.indexOf(chosen)+1}:${prompt.appointment_id}`)return;
+    const appointment=(await c.query(`SELECT id FROM appointments WHERE id=$1 AND patient_id=$2 AND status='confirmed'
+      AND starts_at>clock_timestamp() FOR UPDATE`,[prompt.appointment_id,patient.patient_id])).rows[0];
+    if(!appointment)return;
+  }
+  const recorded=prompt.appointment_id ? (await c.query(`INSERT INTO appointment_message_responses(prompt_id,inbound_id,appointment_id,action)
+    VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING prompt_id`,[prompt.id,inboundId,prompt.appointment_id,chosen.action])).rowCount : 0;
+  if(!recorded)return;
+  if(chosen.action==="confirm"||chosen.action==="cambiar"){
+    await c.query(`UPDATE appointments SET patient_confirmed_at=CASE WHEN $2='confirm' THEN clock_timestamp() ELSE NULL END,
+      reschedule_requested_at=CASE WHEN $2='cambiar' THEN clock_timestamp() ELSE NULL END,
+      version=version+1,updated_at=clock_timestamp() WHERE id=$1`,[prompt.appointment_id,chosen.action]);
+    if(chosen.action==="confirm")await c.query(`INSERT INTO appointment_events(appointment_id,actor_id,type,metadata)
+      VALUES($1,$2,'patient_confirmed',$3)`,[prompt.appointment_id,patient.patient_id,{source:"whatsapp",promptId:prompt.id}]);
+    await c.query(`INSERT INTO audit_events(actor_id,action,entity,entity_id,changes)
+      VALUES($1,$2,'appointment',$3,$4)`,[patient.patient_id,chosen.action==="confirm"?"appointment.patient_confirmed":"appointment.change_requested",prompt.appointment_id,{source:"whatsapp",promptId:prompt.id}]);
+  }
+  if(conversationGates().replies){
+    try {
+      await replyEligibility(c,convId);
+      await queueReply(c,convId,chosen.reply,`auto-reply:${prompt.id}`,prompt.id);
+    } catch(e){if(!(e instanceof BusinessError))throw e;}
+  }
+  await c.query("UPDATE conversation_messages SET reply_to_message_id=$2 WHERE id=$1", [inboundId, prompt.id]);
 }
 export async function importConversations(pool: Pool, input: unknown, hash: string) {
   const v = conversationImport.parse(input), gates = conversationGates();
@@ -158,11 +203,11 @@ export async function importConversations(pool: Pool, input: unknown, hash: stri
       const at = new Date(m.sentAt);
       if (at > now) fail("FUTURE_MESSAGE_TIMESTAMP", 422);
       const conv = await ensureConversation(c, "+" + m.chatId.split("@")[0]);
-      const text = m.type === "chat" ? m.body.trim() : "[Mensaje no textual: consultar en WhatsApp]";
+      const text = m.type === "chat" ? (m.body.trim() || (m.selectedRowId ? "[Selección de lista]" : "")) : "[Mensaje no textual: consultar en WhatsApp]";
       if (!text) continue;
-      const prior = (await c.query("SELECT id,conversation_id,direction,body FROM conversation_messages WHERE external_message_id=$1", [m.externalMessageId])).rows[0];
+      const prior = (await c.query("SELECT id,conversation_id,direction,body,selected_row_id FROM conversation_messages WHERE external_message_id=$1", [m.externalMessageId])).rows[0];
       if (prior) {
-        if (prior.conversation_id !== conv.id || prior.direction !== (m.fromMe ? "outbound" : "inbound") || prior.body !== text) fail("PROVIDER_MESSAGE_CONFLICT", 409);
+        if (prior.conversation_id !== conv.id || prior.direction !== (m.fromMe ? "outbound" : "inbound") || prior.body !== text || (prior.selected_row_id??null)!==(m.selectedRowId??null)) fail("PROVIDER_MESSAGE_CONFLICT", 409);
         continue;
       }
       const sent = m.fromMe ? (await c.query("SELECT id FROM notifications WHERE channel='whatsapp' AND external_message_id=$1 AND recipient=$2", [m.externalMessageId, "+" + m.chatId.split("@")[0]])).rows : [];
@@ -170,12 +215,12 @@ export async function importConversations(pool: Pool, input: unknown, hash: stri
       const linked = sent[0] ? (await c.query(`UPDATE conversation_messages SET external_message_id=$2,status='accepted'
         WHERE notification_id=$1 AND external_message_id IS NULL RETURNING id`, [sent[0].id, m.externalMessageId])).rows[0] : null;
       const messageId = linked?.id ?? randomUUID();
-      if (!linked) await c.query(`INSERT INTO conversation_messages(id,conversation_id,external_message_id,direction,body,message_type,source,sent_at,status)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [messageId, conv.id, m.externalMessageId, m.fromMe ? "outbound" : "inbound", text, m.type, v.source === "sync" ? "wawp_sync" : "wawp_webhook", at, m.fromMe ? "imported" : "received"]);
+      if (!linked) await c.query(`INSERT INTO conversation_messages(id,conversation_id,external_message_id,direction,body,message_type,source,sent_at,status,selected_row_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [messageId, conv.id, m.externalMessageId, m.fromMe ? "outbound" : "inbound", text, m.type, v.source === "sync" ? "wawp_sync" : "wawp_webhook", at, m.fromMe ? "imported" : "received",m.selectedRowId??null]);
       await c.query(`UPDATE conversations SET last_message_at=greatest(last_message_at,$2),
         last_inbound_at=CASE WHEN $3 THEN last_inbound_at ELSE greatest(last_inbound_at,$2) END,updated_at=clock_timestamp() WHERE id=$1`, [conv.id, at, m.fromMe]);
       // Historical sync never triggers automatic replies or consent changes.
-      if (v.source === "webhook" && !m.fromMe && m.type === "chat") await automaticReply(c, conv.id, messageId, text, at, now);
+      if (v.source === "webhook" && !m.fromMe && m.type === "chat") await automaticReply(c, conv.id, messageId, text, at, now,m.selectedRowId);
       imported++;
     }
     if (v.complete && v.source === "sync") await c.query("UPDATE conversation_sync_requests SET status='completed',completed_at=clock_timestamp() WHERE id=$1", [v.requestId]);
