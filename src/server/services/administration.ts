@@ -20,18 +20,14 @@ export const rulesInput=z.strictObject({resourceId:uuid,rules:z.array(rule).max(
   if(a.active&&b.active&&a.weekday===b.weekday&&a.startTime<b.endTime&&a.endTime>b.startTime)ctx.addIssue({code:"custom",message:"Overlapping rules",path:["rules"]});
  }
 });
-const contact=z.strictObject({id:uuid.optional(),name,channel,normalizedValue:z.string().nullable(),active:z.boolean()}).superRefine((v,ctx)=>{
- if(v.active&&!v.normalizedValue)ctx.addIssue({code:"custom",message:"Active contact requires address"});
- if(v.normalizedValue&&!(v.channel==="email"?z.email().safeParse(v.normalizedValue).success:phone.safeParse(v.normalizedValue).success))ctx.addIssue({code:"custom",message:"Invalid address"});
-});
 export const settingsInput=z.strictObject({
  clinicName:z.string().trim().max(100),clinicAddress:z.string().max(500),clinicPhone:phone.nullable(),
- clinicEmail:z.email().max(254).transform(v=>v.trim().toLowerCase()).nullable(),timezone,
+ customTimezone:z.boolean(),timezone:timezone.default("Europe/Madrid"),
  durationMinutes:z.number().int().min(5).max(480),minNoticeMinutes:z.number().int().min(0).max(525600),
  maxHorizonDays:z.number().int().min(1).max(365),cancellationWindowHours:z.number().int().min(0).max(720),
- reminderOffsetsMinutes:z.array(z.number().int().min(120).max(20160)).max(50).transform(v=>[...new Set([...v,120])].sort((a,b)=>a-b)),
- emailEnabled:z.boolean(),whatsappEnabled:z.boolean(),bookingEnabled:z.boolean(),contacts:z.array(contact).max(100),
-}).superRefine((v,c)=>{const keys=v.contacts.map(x=>`${x.channel}:${x.normalizedValue}`);if(new Set(keys.filter(x=>!x.endsWith(":null"))).size!==keys.filter(x=>!x.endsWith(":null")).length)c.addIssue({code:"custom",message:"Duplicate contacts"});const ids=v.contacts.flatMap(x=>x.id?[x.id]:[]);if(new Set(ids).size!==ids.length)c.addIssue({code:"custom",message:"Duplicate IDs"});});
+ reminderHours:z.number().int().min(1).max(8),reminderDays:z.number().int().min(1).max(7),
+ emailEnabled:z.boolean(),whatsappEnabled:z.boolean(),bookingEnabled:z.boolean(),
+});
 const range=z.strictObject({from:utc,to:utc,resourceId:uuid.optional()}).refine(v=>+new Date(v.to)>+new Date(v.from)&&+new Date(v.to)-+new Date(v.from)<=31*86400000);
 export function admin(actor:Actor){if(actor.role!=="admin")fail("FORBIDDEN",403);}
 export function version(header:string|null){if(!header)fail("PRECONDITION_REQUIRED",428);return z.coerce.number().int().positive().parse(header.replace(/^"|"$/g,""));}
@@ -150,24 +146,21 @@ export async function savePatient(pool:Pool,actor:Actor,input:unknown,id?:number
 }
 export async function getSettings(pool:Pool,actor:Actor){
  admin(actor);const c=await pool.connect();try{
-  const s=await repo.settings(c);return {version:s.version,clinicName:s.clinic_name,clinicAddress:s.clinic_address,clinicPhone:s.clinic_phone,clinicEmail:s.clinic_email,timezone:s.timezone,durationMinutes:s.appointment_duration_minutes,minNoticeMinutes:s.min_notice_minutes,maxHorizonDays:s.max_horizon_days,cancellationWindowHours:s.cancellation_window_hours,reminderOffsetsMinutes:s.reminder_offsets_minutes,emailEnabled:s.email_enabled,whatsappEnabled:s.whatsapp_enabled,bookingEnabled:s.booking_enabled,contacts:(await c.query('SELECT id,name,channel,normalized_value AS "normalizedValue",active FROM clinic_contacts ORDER BY id')).rows};
+  const s=await repo.settings(c);
+  const hours=s.reminder_offsets_minutes.find(n=>n!==120&&n>=60&&n<=480&&n%60===0)??120;
+  const days=s.reminder_offsets_minutes.find(n=>n>=1440&&n<=10080&&n%1440===0)??1440;
+  return {version:s.version,clinicName:s.clinic_name,clinicAddress:s.clinic_address,clinicPhone:s.clinic_phone,timezone:s.timezone,durationMinutes:s.appointment_duration_minutes,minNoticeMinutes:s.min_notice_minutes,maxHorizonDays:s.max_horizon_days,cancellationWindowHours:s.cancellation_window_hours,reminderHours:hours/60,reminderDays:days/1440,emailEnabled:s.email_enabled,whatsappEnabled:s.whatsapp_enabled,bookingEnabled:s.booking_enabled};
  }finally{c.release();}
 }
 export async function saveSettings(pool:Pool,actor:Actor,input:unknown,expected:number){
  admin(actor);const v=settingsInput.parse(input);return transaction(pool,async c=>{
   const s=await repo.settings(c);match(s.version,expected);
-  if(s.timezone!==v.timezone&&await warnings(c))fail("TIMEZONE_CHANGE_REQUIRES_REVIEW");
-  const existing=(await c.query("SELECT id FROM clinic_contacts")).rows.map(x=>String(x.id));
-  if(v.contacts.some(x=>x.id&&!existing.includes(x.id)))fail("NOT_FOUND",404);
-  await c.query("UPDATE clinic_contacts SET active=false,version=version+1,updated_at=clock_timestamp()");
-  for(const x of v.contacts){
-   const value=x.normalizedValue?(x.channel==="email"?x.normalizedValue.trim().toLowerCase():phone.parse(x.normalizedValue)):null;
-   if(x.id)await c.query("UPDATE clinic_contacts SET name=$2,channel=$3,normalized_value=$4,active=$5 WHERE id=$1",[x.id,x.name,x.channel,value,x.active]);
-   else await c.query("INSERT INTO clinic_contacts(name,channel,normalized_value,active) VALUES($1,$2,$3,$4)",[x.name,x.channel,value,x.active]);
-  }
-  await c.query(`UPDATE app_settings SET clinic_name=$1,clinic_address=$2,clinic_phone=$3,timezone=$4,appointment_duration_minutes=$5,min_notice_minutes=$6,max_horizon_days=$7,cancellation_window_hours=$8,reminder_offsets_minutes=$9,email_enabled=$10,whatsapp_enabled=$11,booking_enabled=$12,clinic_email=$13,version=version+1,updated_at=clock_timestamp() WHERE id=1`,[v.clinicName,v.clinicAddress,v.clinicPhone,v.timezone,v.durationMinutes,v.minNoticeMinutes,v.maxHorizonDays,v.cancellationWindowHours,v.reminderOffsetsMinutes,v.emailEnabled,v.whatsappEnabled,v.bookingEnabled,v.clinicEmail]);
+  const zone=v.customTimezone?v.timezone:"Europe/Madrid";
+  if(s.timezone!==zone&&await warnings(c))fail("TIMEZONE_CHANGE_REQUIRES_REVIEW");
+  const offsets=[...new Set([120,v.reminderHours*60,v.reminderDays*1440])].sort((a,b)=>a-b);
+  await c.query(`UPDATE app_settings SET clinic_name=$1,clinic_address=$2,clinic_phone=$3,timezone=$4,appointment_duration_minutes=$5,min_notice_minutes=$6,max_horizon_days=$7,cancellation_window_hours=$8,reminder_offsets_minutes=$9,email_enabled=$10,whatsapp_enabled=$11,booking_enabled=$12,version=version+1,updated_at=clock_timestamp() WHERE id=1`,[v.clinicName,v.clinicAddress,v.clinicPhone,zone,v.durationMinutes,v.minNoticeMinutes,v.maxHorizonDays,v.cancellationWindowHours,offsets,v.emailEnabled,v.whatsappEnabled,v.bookingEnabled]);
   await repo.audit(c,actor.id,"settings.saved","1","app_settings");
-  return {version:s.version+1,reminderOffsetsMinutes:v.reminderOffsetsMinutes,affectedAppointments:await warnings(c),warnings:(!v.emailEnabled&&!v.whatsappEnabled)?["CHANNELS_PAUSED_NO_NOTIFICATIONS"]:[]};
+  return {version:s.version+1,reminderOffsetsMinutes:offsets,affectedAppointments:await warnings(c),warnings:(!v.emailEnabled&&!v.whatsappEnabled)?["CHANNELS_PAUSED_NO_NOTIFICATIONS"]:[]};
  });
 }
 const adminColumns=`a.id,a.patient_id AS "patientId",a.resource_id AS "resourceId",r.name AS "resourceName",u.name AS "patientName",u.email,u.phone_e164 AS "phoneE164",a.starts_at AS "startsAt",a.ends_at AS "endsAt",a.status,a.version,a.patient_notes AS "patientNotes",a.admin_notes AS "adminNotes",a.patient_confirmed_at AS "patientConfirmedAt",a.reschedule_requested_at AS "rescheduleRequestedAt"`;

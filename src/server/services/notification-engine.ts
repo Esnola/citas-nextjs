@@ -9,6 +9,7 @@ import { env } from "../env";
 import { renderedContentSchema } from "@/lib/message-templates";
 import { conversationSendEligible } from "./conversations";
 import { rescheduleUrl } from "./notifications";
+import { clinicRecipients,isCurrentClinicRecipient } from "./clinic-recipients";
 import { backoff,classify,correlation,resultInput,variablesSchema } from "./notification-policy";
 import { sendWawp,wawpConfigured,wawpRequest,type WawpConfig } from "../integrations/wawp";
 
@@ -54,12 +55,11 @@ async function lock(c:PoolClient,id:string,v:z.infer<typeof correlation>){
  return {n,a};
 }
 async function eligible(c:PoolClient,n:Notification){
- const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean(),clinic_phone:z.string().nullable(),clinic_email:z.string().nullable()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled,clinic_phone,clinic_email FROM app_settings WHERE id=1")).rows[0]);
+ const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean(),clinic_phone:z.string().nullable()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled,clinic_phone FROM app_settings WHERE id=1")).rows[0]);
  if(!settings[n.channel==="email"?"email_enabled":"whatsapp_enabled"])return "channel_disabled";
  if(n.cancel_requested_at)return "appointment_changed";
- if(n.kind==="clinic_notice" && z.object({clinicSettingsRecipient:z.literal(true)}).safeParse(n.payload).success){
-  const current=n.channel==="whatsapp"?settings.clinic_phone:settings.clinic_email;
-  if(!current||current!==n.recipient)return "clinic_contact_changed";
+ if(z.object({clinicSettingsRecipient:z.literal(true)}).safeParse(n.payload).success){
+  if(!isCurrentClinicRecipient(settings,n.channel,n.recipient))return "clinic_contact_changed";
  }
  if((["confirmation","reschedule","cancellation"].includes(n.kind) || (n.kind==="reminder" && n.rendered_content)) && !env().MESSAGE_TEMPLATES_ENABLED)return "message_templates_gate_closed";
  if(n.kind==="conversation_reply" && (!n.conversation_id || !await conversationSendEligible(c,n.conversation_id)))return "conversation_reply_not_eligible";
@@ -69,10 +69,8 @@ async function eligible(c:PoolClient,n:Notification){
   const u=z.object({email:z.string(),phone_e164:z.string().nullable()}).parse((await c.query("SELECT email,phone_e164 FROM users WHERE id=$1",[n.patient_id])).rows[0]);
   if((n.channel==="email"?u.email:u.phone_e164)!==n.recipient)return "contact_changed";
  }
- if(n.clinic_contact_id){
-  const contact=z.object({active:z.boolean(),normalized_value:z.string().nullable()}).optional().parse((await c.query("SELECT active,normalized_value FROM clinic_contacts WHERE id=$1",[n.clinic_contact_id])).rows[0]);
-  if(!contact?.active||contact.normalized_value!==n.recipient)return "contact_disabled";
- }
+ // Retired reception-contact destinations are never used or redirected.
+ if(n.clinic_contact_id)return "reception_contacts_retired";
  if(n.appointment_id&&["confirmation","reminder","reschedule"].includes(n.kind)){
   const a=z.object({status:z.string(),expired:z.boolean()}).parse((await c.query("SELECT status,starts_at<=clock_timestamp() AS expired FROM appointments WHERE id=$1",[n.appointment_id])).rows[0]);
   if(a.status!=="confirmed")return "appointment_changed";
@@ -146,12 +144,15 @@ async function releaseRecipient(c:PoolClient,attemptId:string){
 async function incident(c:PoolClient,n:Notification,code:string){
  // Durable admin alert, without recursively dispatching alerts about failed alerts.
  await c.query("INSERT INTO audit_events(system_actor,action,entity,entity_id,changes) VALUES('notifications','notification.incident','notification',$1,$2)",[n.id,{code}]);
- if(n.kind!=="system_alert")await c.query(`INSERT INTO notifications(kind,channel,recipient,clinic_contact_id,template,payload,scheduled_for,dedupe_key)
-  SELECT 'system_alert',cc.channel,cc.normalized_value,cc.id,'system_alert','{}'::jsonb,clock_timestamp(),
-   'notification_incident:'||$1::text||':'||cc.id::text
-  FROM clinic_contacts cc CROSS JOIN app_settings s WHERE cc.active AND cc.normalized_value IS NOT NULL AND s.id=1
-  AND CASE WHEN cc.channel='email' THEN s.email_enabled ELSE s.whatsapp_enabled END
-  ON CONFLICT(dedupe_key) DO NOTHING`,[n.id]);
+ if(n.kind!=="system_alert"){
+  const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean(),clinic_phone:z.string().nullable()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled,clinic_phone FROM app_settings WHERE id=1")).rows[0]);
+  for(const target of clinicRecipients(settings)){
+   const hash=createHash("sha256").update(target.recipient).digest("hex");
+   await c.query(`INSERT INTO notifications(kind,channel,recipient,template,payload,scheduled_for,dedupe_key)
+    VALUES('system_alert',$1,$2,'system_alert',$3,clock_timestamp(),$4) ON CONFLICT(dedupe_key) DO NOTHING`,
+    [target.channel,target.recipient,{clinicSettingsRecipient:true},`notification_incident:${n.id}:${target.channel}:${hash}`]);
+  }
+ }
 }
 export async function result(pool:Pool,id:string,input:unknown,hash:string,source:"n8n"|"wawp-direct"="n8n"){
  const v=resultInput.parse(input);

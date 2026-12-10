@@ -8,6 +8,7 @@ import { renderMessage,renderedContentSchema,type RenderedContent } from "@/lib/
 import { formatInTimeZone } from "./notification-time";
 import { env } from "../env";
 import { trackOutgoing } from "./conversations";
+import { clinicRecipients } from "./clinic-recipients";
 export function canonicalOffsets(values:number[]){return [...new Set([120,...values])].sort((a,b)=>a-b);}
 export function rescheduleUrl(id:string,appUrl=env().AUTH_URL){
  return new URL(`/mis-citas/${id}/reprogramar`,appUrl).href;
@@ -20,25 +21,15 @@ function clinicMessage(a:Appointment,s:Settings,intro:string):RenderedContent{
 }
 export async function enqueueChangeRequest(c:PoolClient,a:Appointment,s:Settings,eventId:string,now:Date){
  const rendered=clinicMessage(a,s,"Solicitud de cambio de cita.");
- const destinations=new Map<string,{channel:"whatsapp"|"email";recipient:string;contactId:string|null;settingsRecipient:boolean}>();
- for(const [channel,recipient] of [["whatsapp",s.clinic_phone],["email",s.clinic_email]] as const){
-  if(recipient)destinations.set(`${channel}:${recipient}`,{channel,recipient,contactId:null,settingsRecipient:true});
- }
- const contacts=(await c.query("SELECT id,normalized_value FROM clinic_contacts WHERE active AND channel='whatsapp' AND normalized_value IS NOT NULL")).rows;
- // Preserve existing active WhatsApp contacts as extras, without duplicating the center.
- for(const contact of contacts){
-  const key=`whatsapp:${contact.normalized_value}`;
-  if(!destinations.has(key))destinations.set(key,{channel:"whatsapp",recipient:contact.normalized_value,contactId:contact.id,settingsRecipient:false});
- }
- // Enqueue only; the existing dispatcher rechecks channel, contact and exact allowlist.
- for(const target of destinations.values()){
+ // Enqueue only; the dispatcher rechecks center config, channel and exact allowlist.
+ for(const target of clinicRecipients(s,false)){
   const hash=createHash("sha256").update(target.recipient).digest("hex");
   await c.query(`INSERT INTO notifications(appointment_id,event_id,kind,channel,recipient,clinic_contact_id,template,
    payload,scheduled_for,dedupe_key,rendered_content,template_version)
    VALUES($1,$2,'clinic_notice',$3,$4,$5,'clinic_notice',$6,$7,$8,$9,$10)
    ON CONFLICT(dedupe_key) DO NOTHING`,
-   [a.id,eventId,target.channel,target.recipient,target.contactId,
-    {appointmentId:a.id,...(target.settingsRecipient?{clinicSettingsRecipient:true}:{})},now,
+   [a.id,eventId,target.channel,target.recipient,null,
+    {appointmentId:a.id,clinicSettingsRecipient:true},now,
     `change-request:${a.id}:${target.channel}:${hash}`,rendered,rendered.templateVersion]);
  }
 }
@@ -60,8 +51,7 @@ export async function enqueue(c:PoolClient,a:Appointment,s:Settings,eventId:stri
    if(at>=now) jobs.push({channel,recipient:channel==="email"?a.email_snapshot:a.phone_snapshot,patientId:a.patient_id,contactId:null,kind:"reminder",offset,at});
   }
  }
- const contacts=z.array(z.object({id:z.uuid(),channel:z.enum(["email","whatsapp"]),normalized_value:z.string()})).parse((await c.query("SELECT id,channel,normalized_value FROM clinic_contacts WHERE active AND normalized_value IS NOT NULL")).rows);
- for(const contact of contacts) if(s[contact.channel==="email"?"email_enabled":"whatsapp_enabled"]) jobs.push({channel:contact.channel,recipient:contact.normalized_value,patientId:null,contactId:contact.id,kind:"clinic_notice",offset:null,at:now});
+ for(const target of clinicRecipients(s))jobs.push({channel:target.channel,recipient:target.recipient,patientId:null,contactId:null,kind:"clinic_notice",offset:null,at:now});
  for(const job of jobs){
   const hash=createHash("sha256").update(job.recipient).digest("hex");
   const key=`appointment:${a.id}:event:${eventId}:${job.kind}:${job.channel}:${hash}:${job.offset??"now"}`;
@@ -77,7 +67,7 @@ export async function enqueue(c:PoolClient,a:Appointment,s:Settings,eventId:stri
    rendered=clinicMessage(a,s,"Cita anulada.");
   const inserted=await c.query(`INSERT INTO notifications(appointment_id,event_id,kind,channel,recipient,patient_id,clinic_contact_id,template,payload,scheduled_for,dedupe_key,rendered_content,template_version,id)
    VALUES($1,$2,$3,$4,$5,$6,$7,$3,$8,$9,$10,$11,$12,$13) ON CONFLICT(dedupe_key) DO NOTHING RETURNING id`,
-   [a.id,eventId,job.kind,job.channel,job.recipient,job.patientId,job.contactId,{...payload,...(job.offset===null?{}:{offsetMinutes:job.offset})},job.at,key,rendered,rendered?.templateVersion??null,notificationId]);
+   [a.id,eventId,job.kind,job.channel,job.recipient,job.patientId,job.contactId,{...payload,...(job.kind==="clinic_notice"?{clinicSettingsRecipient:true}:{}),...(job.offset===null?{}:{offsetMinutes:job.offset})},job.at,key,rendered,rendered?.templateVersion??null,notificationId]);
   if(inserted.rows[0] && renderFailed) await c.query("UPDATE notifications SET status='failed',terminal_at=clock_timestamp(),terminal_reason='template_render_invalid',last_error_code='template_render_invalid' WHERE id=$1",[inserted.rows[0].id]);
   if(inserted.rows[0] && rendered && job.channel==="whatsapp") await trackOutgoing(c,inserted.rows[0].id,job.recipient,rendered,now);
  }
