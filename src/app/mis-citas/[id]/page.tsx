@@ -1,3 +1,4 @@
+import { AppointmentStatusBadge } from "@/components/appointment-status-badge";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/server/db";
@@ -13,7 +14,7 @@ export default async function AppointmentPage({params,searchParams}:{params:Prom
  try{data=await detail(db(),{id:Number(actor.id),role:actor.role},id);}catch(e){if(e instanceof BusinessError&&e.status===404)notFound();throw e;}
  const a=data.appointment;
  return <section className="detail"><Link href="/mis-citas">← Mis citas</Link><p className="eyebrow">Detalle de tu visita</p><h1>{a.status==="cancelled"?"Cita cancelada":(await searchParams).confirmada?"Cita confirmada":"Tu cita"}</h1>
- <p className="intro">{label(new Date(a.startsAt),a.patientTimezone)}</p><p>Estado: <strong>{a.status==="confirmed"?"Confirmada":a.status==="cancelled"?"Cancelada":"Finalizada"}</strong></p>
+ <p className="intro">{label(new Date(a.startsAt),a.patientTimezone)}</p><p>Estado: <AppointmentStatusBadge status={a.status}/></p>
  {a.clinic.name&&<p>{a.clinic.name}<br/>{a.clinic.address}</p>}
  <p className="notice">La cita está guardada. Los avisos están programados en la aplicación; no se han enviado mensajes desde este entorno de preparación.</p>
  <p>Plazo de cambios: {label(new Date(a.cancellationDeadline),a.patientTimezone)}.</p>
