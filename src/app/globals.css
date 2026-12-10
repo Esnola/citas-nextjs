@@ -111,3 +111,10 @@ dialog.modal{padding:0;border:0;background:var(--panel);color:var(--foreground);
 .time-picker-option[aria-pressed=true]{border-color:var(--primary)}
 .timezone-switch:disabled{opacity:.5;cursor:not-allowed}
 .working-day-spans h4{font-size:.875rem;font-weight:600;margin:0}
+.working-day-toggles{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:nowrap;margin-bottom:.75rem}
+.working-day .timezone-switch{gap:.5rem;min-height:44px;white-space:nowrap}
+.working-day .timezone-switch-track{width:2.5rem;height:1.5rem}
+.working-day .timezone-switch-thumb{width:1rem;height:1rem}
+.working-day .timezone-switch[aria-checked=true] .timezone-switch-thumb{transform:translateX(1rem)}
+.working-day-spans>p{margin:0}
+.time-picker-empty{padding:0 1rem 1rem;margin:0;font-size:.875rem;color:var(--muted)}

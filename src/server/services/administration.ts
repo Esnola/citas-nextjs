@@ -8,6 +8,7 @@ import * as repo from "../repositories/scheduling";
 import { fail } from "./errors";
 import { utc,timezone,dateInZone,nextDate,dayOfWeek,boundary } from "./time";
 import { calendarId } from "./calendar-mirror";
+import { afternoonBreakMinutes,clockMinutes } from "@/lib/working-hours";
 
 const uuid=z.uuid(),channel=z.enum(["email","whatsapp"]);
 const name=z.string().trim().min(1).max(100);
@@ -23,6 +24,14 @@ function checkRules(v:{rules:z.infer<typeof rule>[]},ctx:z.RefinementCtx){
 }
 export const rulesInput=z.strictObject({resourceId:uuid,rules:z.array(rule).max(100)}).superRefine(checkRules);
 const workingHoursInput=z.strictObject({rules:z.array(rule).max(100)}).superRefine(checkRules);
+function requireWorkingHoursBreak(rules:z.infer<typeof rule>[]){
+ for(let weekday=0;weekday<7;weekday++){
+  const active=rules.filter(r=>r.active&&r.weekday===weekday).sort((a,b)=>a.startTime.localeCompare(b.startTime));
+  for(let i=1;i<active.length;i++)
+   if(clockMinutes(active[i].startTime)!<clockMinutes(active[i-1].endTime)!+afternoonBreakMinutes)
+    fail("WORKING_HOURS_BREAK_REQUIRED",422);
+ }
+}
 export const settingsInput=z.strictObject({
  clinicName:z.string().trim().max(100),clinicAddress:z.string().max(500),
  customTimezone:z.boolean(),timezone:timezone.default("Europe/Madrid"),
@@ -55,7 +64,7 @@ export async function availability(pool:Pool,actor:Actor,id:string){
  admin(actor);const c=await pool.connect();try{return {resource:await resource(c,id),rules:(await c.query('SELECT weekday,start_time::text AS "startTime",end_time::text AS "endTime",active FROM availability_rules WHERE resource_id=$1 ORDER BY weekday,start_time',[id])).rows.map(x=>({...x,startTime:x.startTime.slice(0,5),endTime:x.endTime.slice(0,5)}))};}finally{c.release();}
 }
 export async function saveRules(pool:Pool,actor:Actor,input:unknown,expected:number){
- admin(actor);const v=rulesInput.parse(input);return transaction(pool,async c=>{
+ admin(actor);const v=rulesInput.parse(input);requireWorkingHoursBreak(v.rules);return transaction(pool,async c=>{
   const r=await resource(c,v.resourceId);match(r.version,expected);
   await c.query("DELETE FROM availability_rules WHERE resource_id=$1",[v.resourceId]);
   for(const x of v.rules)await c.query("INSERT INTO availability_rules(resource_id,weekday,start_time,end_time,active) VALUES($1,$2,$3,$4,$5)",[r.id,x.weekday,x.startTime,x.endTime,x.active]);
@@ -81,7 +90,7 @@ export async function workingHours(pool:Pool,actor:Actor){
  admin(actor);return transaction(pool,workingHoursState);
 }
 export async function saveWorkingHours(pool:Pool,actor:Actor,input:unknown,header:string|null){
- admin(actor);const v=workingHoursInput.parse(input);
+ admin(actor);const v=workingHoursInput.parse(input);requireWorkingHoursBreak(v.rules);
  if(!header)fail("PRECONDITION_REQUIRED",428);
  const expected=z.string().regex(/^"[a-f0-9]{64}"$/).parse(header).slice(1,-1);
  return transaction(pool,async c=>{

@@ -91,4 +91,32 @@ sin inventar horas. La tarde debe empezar a partir del cierre de mañana.
 Si el horario legado tiene más de dos intervalos por día se avisa y se bloquea
 guardar desde este editor para evitar borrados silenciosos; requiere revisión.
 Se conserva el formato de API de uno/dos intervalos activos por día abierto.
-Sin cambios de API, validación servidor, BD ni citas. NO PROBADO; sin capturas.
+Sin cambios de contrato de API, BD ni citas. NO PROBADO; sin capturas.
+
+## Ajuste de jornada — Fase 8e (NO PROBADO)
+
+Switches Abierto y Tarde juntos en una fila; pistas de 40×24 px y pulgares de
+16 px, manteniendo el área de botón de 44 px. Tarde queda deshabilitado si el día
+está cerrado. Zona horaria conserva su tamaño anterior.
+
+La apertura de tarde exige al menos 60 minutos de pausa después del cierre de
+mañana. Su panel filtra sugerencias por ese mínimo; el cierre de tarde solo
+ofrece horas estrictamente posteriores a su apertura (precisión de un minuto).
+Escritura manual siempre disponible con los prerrequisitos completos, validación
+al salir y comprobación al guardar. Si el mínimo queda fuera de 08:00–20:00,
+no se inventan sugerencias fuera de ese rango: se informa de que se puede
+escribir una hora válida del mismo día. No se envuelve a medianoche.
+
+Cambiar un cierre de mañana válido, activar Tarde o reabrir el día ajusta una
+apertura de tarde anterior al mínimo (o vacía) a cierre + 60 min, sin redondeo.
+Si un cierre existente queda a la misma hora o antes, se ajusta a apertura + 1
+minuto, el mínimo estricto, y se avisa de revisar el horario. Un cierre vacío
+permanece vacío para que se elija expresamente. Si no cabe una tarde y un cierre
+en el mismo día, se avisa y se impide guardar un horario inválido, sin cambiar
+fechas ni desactivar Tarde silenciosamente. No se alteran datos al cargar.
+
+La misma pausa se valida también en servidor tanto en el guardado global como
+en el endpoint técnico previo por capacidad, antes de modificar tablas.
+El cierre estrictamente posterior ya lo exige la validación existente. Sin
+migración ni modificación de citas o avisos. Solo revisión estática; sin pruebas
+ni capturas.

@@ -9,6 +9,7 @@ import { BusinessError,fail } from "./errors";
 import type { Actor } from "./scheduling";
 export function json(v:unknown,status=200){return Response.json(v,{status,headers:{"Cache-Control":"private, no-store"}});}
 const messages:Record<string,string>={
+ WORKING_HOURS_BREAK_REQUIRED:"La tarde debe empezar al menos 1 hora después del cierre de mañana.",
  WORKING_HOURS_CONFLICT:"El horario ha cambiado. Recárgalo antes de guardar.",
  WORKING_HOURS_NOT_CONFIGURED:"No hay una agenda configurada. Contacta con administración técnica.",
  EMAIL_ALREADY_IN_USE:"Este correo ya pertenece a otra cuenta. Usa un correo diferente.",
