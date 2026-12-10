@@ -42,7 +42,7 @@ export function numericOptions(buttons: {label: string}[]) {
   return buttons.length ? "\n\nResponde con un número:\n" + buttons.map((b, i) => `${i + 1}. ${b.label}`).join("\n") : "";
 }
 export const renderedContentSchema = z.strictObject({
-  subject: z.string().min(1).max(120).refine(v => !/[\r\n<>]/u.test(v)),
+  subject: z.string().min(1).max(120).refine(v => !/[\r\n<>]/u.test(v) && !/(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:|tel:|javascript:|data:)/iu.test(v)),
   message: z.string().min(1).max(999),
   templateVersion: z.string().regex(/^[A-Za-z0-9._-]{1,40}$/),
   buttons: z.array(option).max(MAX_REPLY_OPTIONS),

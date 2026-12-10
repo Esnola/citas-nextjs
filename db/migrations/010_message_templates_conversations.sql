@@ -47,6 +47,7 @@ CREATE TABLE conversation_messages (
  body text NOT NULL CHECK(length(body) BETWEEN 1 AND 10000),
  message_type text NOT NULL DEFAULT 'chat' CHECK(message_type IN ('chat','unsupported')),
  source text NOT NULL CHECK(source IN ('app','wawp_sync','wawp_webhook')),
+ CHECK(source<>'app' OR direction='outbound'),
  sent_at timestamptz NOT NULL,
  status text NOT NULL CHECK(status IN ('received','queued','accepted','unknown','failed','skipped','cancelled','imported')),
  reply_buttons jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -55,7 +56,7 @@ CREATE TABLE conversation_messages (
 );
 CREATE INDEX conversation_messages_thread_idx ON conversation_messages(conversation_id,sent_at DESC,id DESC);
 CREATE UNIQUE INDEX conversation_single_auto_reply_idx ON conversation_messages(reply_to_message_id)
- WHERE source='app' AND reply_to_message_id IS NOT NULL;
+ WHERE source='app' AND direction='outbound' AND reply_to_message_id IS NOT NULL;
 
 CREATE TABLE conversation_sync_requests (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

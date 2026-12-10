@@ -84,6 +84,7 @@ export async function conversationSendEligible(c: PoolClient, id: string) {
   }
 }
 async function queueReply(c: PoolClient, conversationId: string, text: string, key: string, replyTo?: string) {
+  if (!conversationGates().replies) fail("CONVERSATION_REPLIES_GATE_CLOSED",503);
   const r = await replyEligibility(c, conversationId);
   const rendered = renderedContentSchema.parse({subject: "Respuesta de la clínica", message: plainReply.parse(text), buttons: [], templateVersion: "conversation-v1"});
   const id = randomUUID();
@@ -121,8 +122,8 @@ export const conversationImport = z.strictObject({
   source: z.enum(["sync", "webhook"]), requestId: uuid.optional(),
   messages: z.array(incomingMessage).max(20), complete: z.boolean().default(false),
 });
-async function automaticReply(c: PoolClient, convId: string, inboundId: string, text: string, receivedAt: Date) {
-  if (!conversationGates().replies || !/^[1-3]$/.test(text.trim()) || Date.now()-+receivedAt>300000) return;
+async function automaticReply(c: PoolClient, convId: string, inboundId: string, text: string, receivedAt: Date, now: Date) {
+  if (!conversationGates().replies || !/^[1-3]$/.test(text.trim()) || +now-+receivedAt>300000) return;
   const prompts = (await c.query(`SELECT m.id,m.reply_buttons FROM conversation_messages m JOIN notifications n ON n.id=m.notification_id
     WHERE m.conversation_id=$1 AND m.direction='outbound' AND n.accepted_at IS NOT NULL AND n.cancel_requested_at IS NULL
     AND m.sent_at>clock_timestamp()-interval '24 hours' AND m.sent_at<=$2 AND n.accepted_at<=$2 AND jsonb_array_length(m.reply_buttons)>0
@@ -174,7 +175,7 @@ export async function importConversations(pool: Pool, input: unknown, hash: stri
       await c.query(`UPDATE conversations SET last_message_at=greatest(last_message_at,$2),
         last_inbound_at=CASE WHEN $3 THEN last_inbound_at ELSE greatest(last_inbound_at,$2) END,updated_at=clock_timestamp() WHERE id=$1`, [conv.id, at, m.fromMe]);
       // Historical sync never triggers automatic replies or consent changes.
-      if (v.source === "webhook" && !m.fromMe && m.type === "chat") await automaticReply(c, conv.id, messageId, text, at);
+      if (v.source === "webhook" && !m.fromMe && m.type === "chat") await automaticReply(c, conv.id, messageId, text, at, now);
       imported++;
     }
     if (v.complete && v.source === "sync") await c.query("UPDATE conversation_sync_requests SET status='completed',completed_at=clock_timestamp() WHERE id=$1", [v.requestId]);
