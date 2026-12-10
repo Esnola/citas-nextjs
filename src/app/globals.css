@@ -6,7 +6,7 @@ input{font:inherit}a,button,input{touch-action:manipulation}a:focus-visible{outl
 
 /* Existing Phase 1 calm clinical tokens; app surfaces, no decorative marketing. */
 .booking-layout{display:grid;gap:3rem;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr)}
-h1{font-size:clamp(2rem,4vw,3rem);font-weight:650;line-height:1.15;letter-spacing:-.03em;margin:.8rem 0 1.5rem}
+h1{font-size:34px;font-weight:650;line-height:1.15;letter-spacing:-.03em;margin:.8rem 0 1.5rem}
 h2{font-size:1.3rem;font-weight:650;line-height:1.35;margin:1rem 0}
 .eyebrow{color:var(--primary);font-size:.875rem;font-weight:650;margin-top:1.5rem}
 .intro{font-size:1.125rem;max-width:35rem;margin-bottom:2rem}.muted,small{color:var(--muted);font-size:.875rem}
@@ -21,7 +21,7 @@ textarea{min-height:6rem;resize:vertical}input:focus-visible,select:focus-visibl
 .selection{padding:1rem 0;font-size:1rem}.notice{background:var(--secondary);padding:1rem;margin:0 0 1.5rem;font-size:.875rem}.notice p{margin:.4rem 0 0}
 .actions{display:flex;align-items:center;gap:1.2rem;flex-wrap:wrap;margin:1.5rem 0}.actions a,.subtle-link,.appointment-list a{color:var(--primary);text-decoration:underline;text-underline-offset:4px}
 .form-message{font-size:.875rem;margin:1rem 0;color:#863a28;white-space:pre-wrap}.appointment-list{margin:2rem 0}.appointment-list article{padding:1.5rem 0;border-top:1px solid #c9d9d2}.detail{max-width:45rem}.detail>section{margin-top:2rem}button{cursor:pointer}
-@media(max-width:760px){.booking-layout{grid-template-columns:1fr;gap:1.5rem}.booking-panel{padding:1.25rem}.field-row{grid-template-columns:1fr}.intro{margin-bottom:1rem}.steps{margin:1rem 0}.steps li{margin:.5rem 0}main{padding-top:1rem!important}h1{font-size:2rem}.booking-panel .actions{gap:.75rem}}
+@media(max-width:760px){.booking-layout{grid-template-columns:1fr;gap:1.5rem}.booking-panel{padding:1.25rem}.field-row{grid-template-columns:1fr}.intro{margin-bottom:1rem}.steps{margin:1rem 0}.steps li{margin:.5rem 0}.booking-panel .actions{gap:.75rem}}
 
 .booking-panel>button{margin:0 1rem 1rem 0}.booking-panel .field-row>label{margin:.5rem 0 1rem}.field-row{row-gap:.25rem}
 
