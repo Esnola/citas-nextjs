@@ -57,7 +57,7 @@ export function NotificationHistoryList() {
           <option value="">Todos los estados</option>
           {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
-        <label>Canal<select name="channel" defaultValue=""><option value="">Todos los canales</option><option value="email">Correo</option><option value="whatsapp">WhatsApp</option></select></label>
+        <label>Canal<select name="channel" defaultValue=""><option value="">Todos los canales</option><option value="email">Correo</option><option value="whatsapp">WhatsApp</option><option value="calendar">Google Calendar</option></select></label>
         <label>Tipo<select name="kind" defaultValue=""><option value="">Todos los tipos</option>
           {Object.entries(kindLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
@@ -83,7 +83,7 @@ export function NotificationHistoryList() {
           {page.items.map(item => <li key={item.id} className="booking-panel">
             <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
               <div className="min-w-0"><strong className="management-badge" data-status={item.status}>{statusLabels[item.status]}</strong>
-                <p>{kindLabels[item.kind]} · {item.channel === "email" ? "Correo" : "WhatsApp"}</p>
+                <p>{kindLabels[item.kind]} · {item.channel === "calendar" ? "Google Calendar" : item.channel === "email" ? "Correo" : "WhatsApp"}</p>
                 <p className="break-all">{item.recipient}</p>
                 {item.status === "unknown" && <p className="mt-2 font-semibold">Atención: pudo enviarse. Reintentar puede duplicarlo.</p>}
               </div>

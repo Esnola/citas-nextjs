@@ -3,6 +3,7 @@ export const statusLabels: Record<string, string> = {
   failed: "Fallida", unknown: "Resultado desconocido", cancelled: "Cancelada", skipped: "Omitida",
 };
 export const kindLabels: Record<string, string> = {
+  calendar_mirror: "Espejo Google Calendar",
   conversation_reply: "Respuesta de conversación", confirmation: "Confirmación", reminder: "Recordatorio", cancellation: "Cancelación",
   reschedule: "Reprogramación", clinic_notice: "Aviso de clínica", daily_digest: "Resumen diario", system_alert: "Alerta del sistema",
 };

@@ -6,11 +6,11 @@ import { fail } from "./errors";
 import type { Actor } from "./scheduling";
 
 const statuses = ["pending", "sending", "accepted", "failed", "unknown", "cancelled", "skipped"] as const;
-const kinds = ["confirmation", "reminder", "cancellation", "reschedule", "clinic_notice", "daily_digest", "system_alert", "conversation_reply"] as const;
+const kinds = ["confirmation", "reminder", "cancellation", "reschedule", "clinic_notice", "daily_digest", "system_alert", "conversation_reply", "calendar_mirror"] as const;
 const reasonSchema = z.enum(["operator_review", "provider_recovered", "contact_corrected"]);
 const querySchema = z.object({
   status: z.enum(statuses).optional(),
-  channel: z.enum(["email", "whatsapp"]).optional(),
+  channel: z.enum(["email", "whatsapp", "calendar"]).optional(),
   kind: z.enum(kinds).optional(),
   appointmentId: z.uuid().optional(),
   from: z.iso.datetime({offset: true}).optional(),
@@ -28,7 +28,7 @@ const retrySchema = z.object({
 const nullableDate = z.date().nullable();
 const rowSchema = z.object({
   id: z.uuid(), appointment_id: z.uuid().nullable(), kind: z.enum(kinds),
-  channel: z.enum(["email", "whatsapp"]), recipient: z.string(),
+  channel: z.enum(["email", "whatsapp", "calendar"]), recipient: z.string(),
   status: z.enum(statuses), delivery_status: z.string(),
   attempts: z.number().int(), max_attempts: z.number().int(),
   scheduled_for: z.date(), next_attempt_at: nullableDate, created_at: z.date(),
@@ -45,6 +45,7 @@ function code(value: string | null) {
   return value === null ? null : /^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(value) ? value : "REDACTED_CODE";
 }
 function mask(recipient: string, channel: string) {
+  if (channel === "calendar") return "Calendario configurado";
   // Never disclose a full domain, phone prefix or a one-character email local part.
   if (channel === "email") return `${recipient.length > 3 ? recipient[0] : ""}•••@•••`;
   return `••••••${recipient.replace(/\D/g, "").slice(-2)}`;

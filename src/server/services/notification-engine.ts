@@ -10,11 +10,12 @@ import { renderedContentSchema } from "@/lib/message-templates";
 import { conversationSendEligible } from "./conversations";
 import { rescheduleUrl } from "./notifications";
 import { clinicRecipients,isCurrentClinicRecipient } from "./clinic-recipients";
+import { calendarEligibility,calendarPayload,saveCalendarResult } from "./calendar-mirror";
 import { backoff,classify,correlation,resultInput,variablesSchema } from "./notification-policy";
 import { sendWawp,wawpConfigured,wawpRequest,type WawpConfig } from "../integrations/wawp";
 
 const notification=z.object({
- id:z.uuid(),appointment_id:z.uuid().nullable(),event_id:z.string().nullable(),kind:z.string(),channel:z.enum(["email","whatsapp"]),recipient:z.string(),
+ id:z.uuid(),appointment_id:z.uuid().nullable(),event_id:z.string().nullable(),kind:z.string(),channel:z.enum(["email","whatsapp","calendar"]),recipient:z.string(),
  patient_id:z.number().nullable(),clinic_contact_id:z.uuid().nullable(),template:z.string(),payload:z.unknown(),
  rendered_content:renderedContentSchema.nullable().optional(),conversation_id:z.uuid().nullable().optional(),
  status:z.string(),claims_count:z.number(),attempts:z.number(),max_attempts:z.number(),dedupe_key:z.string(),
@@ -29,6 +30,7 @@ export type Notification=z.infer<typeof notification>;
 export type TransportConfig={enabled:boolean;testPhoneAllowlist?:string[];webhookUrl:string;webhookSecret:string;recipientSecret:string;appUrl:string;wawp?:WawpConfig};
 type TransportGate=Pick<TransportConfig,"enabled"|"testPhoneAllowlist">;
 function recipientAllowed(config:TransportGate,n:Pick<Notification,"channel"|"recipient">){
+ if(n.channel==="calendar")return config.enabled && env().GCAL_MIRROR_ENABLED;
  return config.enabled || (n.channel==="whatsapp" && (config.testPhoneAllowlist??[]).includes(n.recipient));
 }
 export async function transact<T>(pool:Pool,fn:(c:PoolClient)=>Promise<T>){
@@ -55,6 +57,7 @@ async function lock(c:PoolClient,id:string,v:z.infer<typeof correlation>){
  return {n,a};
 }
 async function eligible(c:PoolClient,n:Notification){
+ if(n.channel==="calendar")return calendarEligibility(c,n);
  const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
  if(!settings[n.channel==="email"?"email_enabled":"whatsapp_enabled"])return "channel_disabled";
  if(n.cancel_requested_at)return "appointment_changed";
@@ -85,11 +88,17 @@ export async function claim(pool:Pool,enabled=true,testPhoneAllowlist:string[]=[
   const rows=z.array(notification).parse((await c.query(`SELECT n.* FROM notifications n CROSS JOIN app_settings s
    WHERE s.id=1 AND n.status IN ('pending','failed') AND n.terminal_at IS NULL AND n.cancel_requested_at IS NULL
    AND n.attempts<n.max_attempts AND n.scheduled_for<=clock_timestamp() AND (n.next_attempt_at IS NULL OR n.next_attempt_at<=clock_timestamp())
-   AND CASE WHEN n.channel='email' THEN s.email_enabled ELSE s.whatsapp_enabled END
+   AND CASE WHEN n.channel='calendar' THEN s.calendar_mirror_enabled AND $5::boolean
+    WHEN n.channel='email' THEN s.email_enabled ELSE s.whatsapp_enabled END
+   AND (n.channel<>'calendar' OR NOT EXISTS(SELECT 1 FROM notifications previous
+    WHERE previous.channel='calendar' AND previous.appointment_id=n.appointment_id AND previous.id<>n.id
+    AND (previous.status IN ('sending','unknown') OR
+     (previous.terminal_at IS NULL AND previous.status IN ('pending','failed')
+      AND (previous.payload->>'version')::integer>(n.payload->>'version')::integer))))
    AND ((n.kind NOT IN ('confirmation','reschedule','cancellation') AND NOT(n.kind='reminder' AND n.rendered_content IS NOT NULL)) OR $1::boolean)
    AND (n.kind<>'conversation_reply' OR $2::boolean)
    AND ($3::boolean OR (n.channel='whatsapp' AND n.recipient=ANY($4::text[])))
-   ORDER BY n.scheduled_for,n.id LIMIT 25 FOR UPDATE OF n SKIP LOCKED`,[env().MESSAGE_TEMPLATES_ENABLED,env().CONVERSATION_REPLIES_ENABLED,enabled,testPhoneAllowlist])).rows);
+   ORDER BY n.scheduled_for,n.id LIMIT 25 FOR UPDATE OF n SKIP LOCKED`,[env().MESSAGE_TEMPLATES_ENABLED,env().CONVERSATION_REPLIES_ENABLED,enabled,testPhoneAllowlist,enabled&&env().GCAL_MIRROR_ENABLED])).rows);
   const claims=[];
   for(const n of rows){
    // Do not claim new transports while their independent gates are closed.
@@ -123,7 +132,7 @@ export async function authorize(pool:Pool,id:string,input:unknown,hash:string,co
    const reason=await eligible(c,n);
    if(reason){await closeWithoutSend(c,n,reason);return {decision:"skip",reason};}
    if(n.attempts>=n.max_attempts){await closeWithoutSend(c,n,"budget_exhausted");return {decision:"skip",reason:"budget_exhausted"};}
-   const key=createHmac("sha256",config.recipientSecret).update(n.channel+":"+n.recipient).digest("hex");
+   const key=createHmac("sha256",config.recipientSecret).update(n.channel+":"+(n.channel==="calendar"?n.appointment_id:n.recipient)).digest("hex");
    await c.query("INSERT INTO recipient_dispatch_state(channel,recipient_key) VALUES($1,$2) ON CONFLICT DO NOTHING",[n.channel,key]);
    const recipient=z.object({active_attempt_id:z.uuid().nullable(),ready:z.boolean()}).parse((await c.query("SELECT active_attempt_id,next_allowed_at<=clock_timestamp() AS ready FROM recipient_dispatch_state WHERE channel=$1 AND recipient_key=$2 FOR UPDATE",[n.channel,key])).rows[0]);
    if(recipient.active_attempt_id||!recipient.ready){
@@ -144,7 +153,7 @@ async function releaseRecipient(c:PoolClient,attemptId:string){
 async function incident(c:PoolClient,n:Notification,code:string){
  // Durable admin alert, without recursively dispatching alerts about failed alerts.
  await c.query("INSERT INTO audit_events(system_actor,action,entity,entity_id,changes) VALUES('notifications','notification.incident','notification',$1,$2)",[n.id,{code}]);
- if(n.kind!=="system_alert"){
+ if(n.kind!=="system_alert" && n.channel!=="calendar"){
   const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
   for(const target of await clinicRecipients(settings)){
    const hash=createHash("sha256").update(target.recipient).digest("hex");
@@ -159,8 +168,9 @@ export async function result(pool:Pool,id:string,input:unknown,hash:string,sourc
  return transact(pool,c=>inbox(c,"n8n",v.eventId,hash,"result",async()=>{
   const {n,a}=await lock(c,id,v);
   if(n.channel==="whatsapp" && source!=="wawp-direct")fail("N8N_WHATSAPP_DISPATCH_DISABLED",503);
-  if(v.provider!==(n.channel==="whatsapp"?"wawp":"smtp"))fail("PROVIDER_MISMATCH",422);
+  if(v.provider!==(n.channel==="calendar"?"google_calendar":n.channel==="whatsapp"?"wawp":"smtp"))fail("PROVIDER_MISMATCH",422);
   if(!a.authorized_at)fail("ATTEMPT_NOT_AUTHORIZED",409);
+  if(n.channel==="calendar" && v.outcome==="accepted")await saveCalendarResult(c,n,v.externalMessageId);
   const outcome=classify(v),current=n.current_attempt_id===a.id;
   await event(c,a.id,"result",{outcome:outcome.state,errorCode:outcome.code,stale:!current},v.eventId,hash);
   // A second event can carry late acceptance; it may never undo an acceptance.
@@ -260,11 +270,12 @@ export async function dispatch(pool:Pool,config:TransportConfig,fetcher:typeof f
  try{
   const rows=await claim(pool,config.enabled,config.testPhoneAllowlist);
   await Promise.all(rows.map(async n=>{
-   const c=await pool.connect();let variables;try{variables=await dispatchVariables(c,n,config.appUrl);}finally{c.release();}
+   const c=await pool.connect();let variables;try{variables=n.channel==="calendar"?undefined:await dispatchVariables(c,n,config.appUrl);}finally{c.release();}
    const eventId=randomUUID();
    const payload={eventId,notificationId:n.id,attemptId:n.current_attempt_id,attemptNo:n.claims_count,lockToken:n.lock_token,
     expiresAt:n.lease_expires_at!.toISOString(),dedupeKey:n.dedupe_key,channel:n.channel,recipient:n.recipient,kind:n.kind,template:n.template,variables,
-    ...(n.rendered_content?{rendered:n.rendered_content}:{})};
+    ...(n.rendered_content?{rendered:n.rendered_content}:{}),
+    ...(n.channel==="calendar"?{calendar:calendarPayload.parse(n.payload)}:{})};
    if(n.channel==="whatsapp"){
     // Validate everything before the one-use permit and any provider effect.
     if(!config.wawp || !wawpConfigured(config.wawp)){
@@ -287,8 +298,8 @@ export async function dispatch(pool:Pool,config:TransportConfig,fetcher:typeof f
     }
     count++;return;
    }
-   // n8n now receives email only. A bad/missing email URL never falls back.
-   const webhook=new URL(config.webhookUrl);
+   // Calendar has a separate workflow; never route it into email/WhatsApp.
+   const webhook=new URL(n.channel==="calendar"?env().N8N_GCAL_WEBHOOK_URL:config.webhookUrl);
    const raw=JSON.stringify(payload);
    // A webhook HTTP timeout/error never proves whether n8n authorized the send.
    // Do not mutate state here: sweep distinguishes pre-permit from post-permit.

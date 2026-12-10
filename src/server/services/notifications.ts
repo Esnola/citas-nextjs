@@ -39,7 +39,7 @@ export async function invalidate(c:PoolClient,id:string){
  await c.query(`UPDATE notifications SET status=CASE WHEN status IN ('sending','unknown') THEN status ELSE 'cancelled' END,
  cancel_requested_at=clock_timestamp(),terminal_at=CASE WHEN status IN ('sending','unknown') THEN terminal_at ELSE clock_timestamp() END,
  terminal_reason='appointment_changed',updated_at=clock_timestamp()
- WHERE appointment_id=$1 AND status IN ('pending','failed','sending','unknown')`,[id]);
+ WHERE appointment_id=$1 AND channel<>'calendar' AND status IN ('pending','failed','sending','unknown')`,[id]);
 }
 export async function enqueue(c:PoolClient,a:Appointment,s:Settings,eventId:string,now:Date,kind:"confirmation"|"cancellation"|"reschedule"){
  const payload={appointmentId:a.id,startsAt:a.starts_at.toISOString(),endsAt:a.ends_at.toISOString(),clinicTimezone:s.timezone,patientTimezone:a.patient_timezone};

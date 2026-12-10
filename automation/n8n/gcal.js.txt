@@ -1,0 +1,54 @@
+// Fase 6 helpers. HMAC/byte-exact callbacks reuse protocol.js.txt unchanged.
+function calendarProtocol(p) {
+  const fail = code => { throw new Error(code); };
+  const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
+  function dispatch(d, now = Date.now()) {
+    const allowed = ['eventId','notificationId','attemptId','attemptNo','lockToken','expiresAt','dedupeKey',
+      'channel','recipient','kind','template','calendar'];
+    if (!d || Object.keys(d).some(k => !allowed.includes(k)) ||
+        ![d.eventId,d.notificationId,d.attemptId,d.lockToken].every(uuid) ||
+        !Number.isSafeInteger(d.attemptNo) || d.attemptNo < 1 ||
+        !Number.isFinite(Date.parse(d.expiresAt)) || Date.parse(d.expiresAt) <= now ||
+        d.channel !== 'calendar' || d.kind !== 'calendar_mirror' || d.template !== 'calendar-v1') fail('INVALID_CALENDAR_DISPATCH');
+    const v = d.calendar;
+    if (!v || Object.keys(v).sort().join(',') !== 'appointmentId,calendarId,endsAt,googleEventId,operation,patientName,startsAt,version' ||
+        !uuid(v.appointmentId) || !Number.isSafeInteger(v.version) || v.version < 1 ||
+        typeof v.calendarId !== 'string' || !/^[A-Za-z0-9@._+-]{1,254}$/.test(v.calendarId) ||
+        d.recipient !== v.calendarId || !['upsert','delete'].includes(v.operation) ||
+        typeof v.patientName !== 'string' || !v.patientName.trim() || v.patientName.length > 510 ||
+        /[\x00-\x1f\x7f]/.test(v.patientName) ||
+        v.googleEventId !== 'a' + v.appointmentId.replace(/-/g,'') ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v.startsAt) ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v.endsAt) ||
+        !Number.isFinite(Date.parse(v.startsAt)) || !Number.isFinite(Date.parse(v.endsAt)) ||
+        Date.parse(v.endsAt) <= Date.parse(v.startsAt) ||
+        d.dedupeKey !== `calendar:${v.calendarId}:${v.appointmentId}:v${v.version}`) fail('INVALID_CALENDAR_SNAPSHOT');
+    return {...d, summary: 'Cita – ' + v.patientName};
+  }
+  function route(d, response, enabled, now = Date.now()) {
+    if (enabled !== 'true' || now >= Date.parse(d.expiresAt)) return 'unknown';
+    if (response && !response.error && response.statusCode === 200 &&
+        response.body?.id === d.calendar.googleEventId && response.body.status !== 'cancelled')
+      return d.calendar.operation === 'delete' ? 'delete' : 'update';
+    if (response && !response.error && ([404,410].includes(response.statusCode) ||
+        (response.statusCode === 200 && response.body?.id === d.calendar.googleEventId && response.body.status === 'cancelled')))
+      return d.calendar.operation === 'delete' ? 'absent' : 'create';
+    return 'unknown';
+  }
+  function result(d, response, mode, secret) {
+    let accepted = false;
+    if (mode === 'absent') accepted = true;
+    else if (mode === 'delete') accepted = response?.success === true && !response.error;
+    else if (mode === 'event') accepted = !response?.error && response?.id === d.calendar.googleEventId &&
+      response.status === 'confirmed' && response.summary === d.summary &&
+      Date.parse(response.start?.dateTime) === Date.parse(d.calendar.startsAt) &&
+      Date.parse(response.end?.dateTime) === Date.parse(d.calendar.endsAt);
+    return p.request(`/api/internal/notifications/${d.notificationId}/result`, {
+      eventId:`${d.attemptId}:result`,attemptId:d.attemptId,attemptNo:d.attemptNo,lockToken:d.lockToken,
+      provider:'google_calendar',outcome:accepted?'accepted':'unknown',
+      ...(accepted?{externalMessageId:d.calendar.googleEventId}:{errorCode:'calendar_ambiguous_result'}),
+      templateVersion:'calendar-v1',
+    }, secret);
+  }
+  return {dispatch,route,result};
+}

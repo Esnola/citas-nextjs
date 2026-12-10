@@ -2,7 +2,7 @@ import { addMilliseconds } from "date-fns";
 import { z } from "zod";
 export const correlation=z.strictObject({eventId:z.string().regex(/^[a-zA-Z0-9:_-]{16,128}$/),attemptId:z.uuid(),attemptNo:z.number().int().positive(),lockToken:z.uuid()});
 export const resultInput=correlation.extend({
- outcome:z.enum(["accepted","rejected","skipped","unknown"]),provider:z.enum(["wawp","smtp"]),
+ outcome:z.enum(["accepted","rejected","skipped","unknown"]),provider:z.enum(["wawp","smtp","google_calendar"]),
  externalMessageId:z.string().min(1).max(256).regex(/^[\x21-\x7e]+$/).optional(),
  errorCode:z.string().max(80).regex(/^[a-z0-9_]+$/).optional(),retryable:z.boolean().optional(),
  retryAfterSeconds:z.number().int().min(0).max(21600).optional(),noEffect:z.boolean().optional(),

@@ -17,6 +17,8 @@ export const envSchema = z.object({
   SMTP_SECURE: bool, SMTP_ALLOW_INSECURE_LOCAL: bool, SMTP_USER: optional, SMTP_PASSWORD: optional, SMTP_FROM: optional,
   ADMIN_EMAILS: optional, TRUST_PROXY: bool,
   NOTIFICATIONS_ENABLED: bool,
+  GCAL_MIRROR_ENABLED: bool,
+  N8N_GCAL_WEBHOOK_URL: optional,
   TEST_PHONE_ALLOWLIST: optional.transform(v => v ? v.split(",").map(phone => phone.trim()) : [])
     .pipe(z.array(z.string().regex(/^\+[1-9]\d{7,14}$/))),
   MESSAGE_TEMPLATES_ENABLED: bool, CONVERSATION_REPLIES_ENABLED: bool,
@@ -30,6 +32,12 @@ export const envSchema = z.object({
   N8N_WEBHOOK_SECRET: optional,N8N_CALLBACK_SECRET: optional,N8N_CALLBACK_PREVIOUS_SECRET: optional,
   RECIPIENT_HASH_SECRET: optional,CRON_SECRET: optional,
 }).superRefine((e,ctx) => {
+  if(e.GCAL_MIRROR_ENABLED || e.N8N_GCAL_WEBHOOK_URL){
+    const parsed=z.url().safeParse(e.N8N_GCAL_WEBHOOK_URL);
+    if(!parsed.success || new URL(parsed.data).protocol!=="https:" || new URL(parsed.data).username ||
+      new URL(parsed.data).password || new URL(parsed.data).search || new URL(parsed.data).hash)
+      ctx.addIssue({code:"custom",message:"HTTPS calendar webhook without credentials/query required",path:["N8N_GCAL_WEBHOOK_URL"]});
+  }
   const notificationsActive = e.NOTIFICATIONS_ENABLED || e.TEST_PHONE_ALLOWLIST.length > 0;
   if(e.WAWP_WEBHOOK_SECRET && e.WAWP_WEBHOOK_SECRET.length<48)
     ctx.addIssue({code:"custom",message:"Wawp webhook secret requires at least 48 characters",path:["WAWP_WEBHOOK_SECRET"]});

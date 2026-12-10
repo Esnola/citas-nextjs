@@ -7,6 +7,7 @@ import { transaction,type Actor } from "./scheduling";
 import * as repo from "../repositories/scheduling";
 import { fail } from "./errors";
 import { utc,timezone,dateInZone,nextDate,dayOfWeek,boundary } from "./time";
+import { calendarId } from "./calendar-mirror";
 
 const uuid=z.uuid(),channel=z.enum(["email","whatsapp"]);
 const name=z.string().trim().min(1).max(100);
@@ -27,7 +28,8 @@ export const settingsInput=z.strictObject({
  maxHorizonDays:z.number().int().min(1).max(365),cancellationWindowHours:z.number().int().min(0).max(720),
  reminderHours:z.number().int().min(1).max(8),reminderDays:z.number().int().min(1).max(7),
  emailEnabled:z.boolean(),whatsappEnabled:z.boolean(),bookingEnabled:z.boolean(),
-});
+ calendarMirrorEnabled:z.boolean().default(false),googleCalendarId:calendarId.default(""),
+}).refine(v=>!v.calendarMirrorEnabled||!!v.googleCalendarId,{message:"Indica el ID del calendario",path:["googleCalendarId"]});
 const range=z.strictObject({from:utc,to:utc,resourceId:uuid.optional()}).refine(v=>+new Date(v.to)>+new Date(v.from)&&+new Date(v.to)-+new Date(v.from)<=31*86400000);
 export function admin(actor:Actor){if(actor.role!=="admin")fail("FORBIDDEN",403);}
 export function version(header:string|null){if(!header)fail("PRECONDITION_REQUIRED",428);return z.coerce.number().int().positive().parse(header.replace(/^"|"$/g,""));}
@@ -149,16 +151,22 @@ export async function getSettings(pool:Pool,actor:Actor){
   const s=await repo.settings(c);
   const hours=s.reminder_offsets_minutes.find(n=>n!==120&&n>=60&&n<=480&&n%60===0)??120;
   const days=s.reminder_offsets_minutes.find(n=>n>=1440&&n<=10080&&n%1440===0)??1440;
-  return {version:s.version,clinicName:s.clinic_name,clinicAddress:s.clinic_address,timezone:s.timezone,durationMinutes:s.appointment_duration_minutes,minNoticeMinutes:s.min_notice_minutes,maxHorizonDays:s.max_horizon_days,cancellationWindowHours:s.cancellation_window_hours,reminderHours:hours/60,reminderDays:days/1440,emailEnabled:s.email_enabled,whatsappEnabled:s.whatsapp_enabled,bookingEnabled:s.booking_enabled};
+  return {version:s.version,clinicName:s.clinic_name,clinicAddress:s.clinic_address,timezone:s.timezone,durationMinutes:s.appointment_duration_minutes,minNoticeMinutes:s.min_notice_minutes,maxHorizonDays:s.max_horizon_days,cancellationWindowHours:s.cancellation_window_hours,reminderHours:hours/60,reminderDays:days/1440,emailEnabled:s.email_enabled,whatsappEnabled:s.whatsapp_enabled,bookingEnabled:s.booking_enabled,calendarMirrorEnabled:s.calendar_mirror_enabled,googleCalendarId:s.google_calendar_id};
  }finally{c.release();}
 }
 export async function saveSettings(pool:Pool,actor:Actor,input:unknown,expected:number){
  admin(actor);const v=settingsInput.parse(input);return transaction(pool,async c=>{
   const s=await repo.settings(c);match(s.version,expected);
+  // Moving a live mirror needs explicit cleanup, not silently orphaned events.
+  if(s.google_calendar_id!==v.googleCalendarId && (await c.query("SELECT 1 FROM notifications WHERE channel='calendar' LIMIT 1")).rowCount)
+   fail("CALENDAR_ID_CHANGE_REQUIRES_REVIEW",422);
   const zone=v.customTimezone?v.timezone:"Europe/Madrid";
   if(s.timezone!==zone&&await warnings(c))fail("TIMEZONE_CHANGE_REQUIRES_REVIEW");
   const offsets=[...new Set([120,v.reminderHours*60,v.reminderDays*1440])].sort((a,b)=>a-b);
   await c.query(`UPDATE app_settings SET clinic_name=$1,clinic_address=$2,timezone=$3,appointment_duration_minutes=$4,min_notice_minutes=$5,max_horizon_days=$6,cancellation_window_hours=$7,reminder_offsets_minutes=$8,email_enabled=$9,whatsapp_enabled=$10,booking_enabled=$11,version=version+1,updated_at=clock_timestamp() WHERE id=1`,[v.clinicName,v.clinicAddress,zone,v.durationMinutes,v.minNoticeMinutes,v.maxHorizonDays,v.cancellationWindowHours,offsets,v.emailEnabled,v.whatsappEnabled,v.bookingEnabled]);
+  await c.query("UPDATE app_settings SET calendar_mirror_enabled=$1,google_calendar_id=$2 WHERE id=1",[v.calendarMirrorEnabled,v.googleCalendarId]);
+  if(v.calendarMirrorEnabled && (!s.calendar_mirror_enabled || s.google_calendar_id!==v.googleCalendarId))
+   await c.query("SELECT enqueue_calendar_mirror(id) FROM appointments WHERE status='confirmed' AND starts_at>clock_timestamp()");
   await repo.audit(c,actor.id,"settings.saved","1","app_settings");
   return {version:s.version+1,reminderOffsetsMinutes:offsets,affectedAppointments:await warnings(c),warnings:(!v.emailEnabled&&!v.whatsappEnabled)?["CHANNELS_PAUSED_NO_NOTIFICATIONS"]:[]};
  });

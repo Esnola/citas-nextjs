@@ -10,7 +10,7 @@ type Appointment={id:string;patientId:number;patientName:string;email:string;pho
 type Block={id:string;resourceId:string;startsAt:string;endsAt:string;reason:string|null};
 type Patient={id:number;name:string;email:string;phoneE164:string;timezone:string;active:boolean;version:number};
 type Rule={weekday:number;startTime:string;endTime:string;active:boolean};
-type Settings={version:number;clinicName:string;clinicAddress:string;timezone:string;durationMinutes:number;minNoticeMinutes:number;maxHorizonDays:number;cancellationWindowHours:number;reminderHours:number;reminderDays:number;emailEnabled:boolean;whatsappEnabled:boolean;bookingEnabled:boolean};
+type Settings={version:number;clinicName:string;clinicAddress:string;timezone:string;durationMinutes:number;minNoticeMinutes:number;maxHorizonDays:number;cancellationWindowHours:number;reminderHours:number;reminderDays:number;emailEnabled:boolean;whatsappEnabled:boolean;bookingEnabled:boolean;calendarMirrorEnabled:boolean;googleCalendarId:string};
 type Agenda={timezone:string;appointments:Appointment[];blocks:Block[];hours:{resourceId:string;startsAt:string;endsAt:string}[];truncated:boolean};
 type PatientChannels=Record<"email"|"whatsapp",{enabled:boolean;optedOut:boolean}>;
 const patientOrderKey="citas:admin:patient-order";
@@ -179,7 +179,7 @@ export function AdminPanel(){
   </section>}
   {tab==="settings"&&settings&&<section className="booking-panel"><h2>Configuración de la clínica</h2><p className="notice">La versión protege contra cambios simultáneos. Los ajustes no reinterpretan citas existentes. Las credenciales y gates de transporte se gestionan fuera de esta pantalla.</p><form onSubmit={submit(async d=>{
    const payload={...settings,clinicName:text(d,"clinicName"),clinicAddress:text(d,"clinicAddress"),customTimezone,timezone:customTimezone?text(d,"timezone"):"Europe/Madrid",durationMinutes:Number(text(d,"duration")),minNoticeMinutes:Number(text(d,"notice")),maxHorizonDays:Number(text(d,"horizon")),cancellationWindowHours:Number(text(d,"cancel")),reminderHours:Number(text(d,"reminderHours")),reminderDays:Number(text(d,"reminderDays")),emailEnabled:d.has("emailEnabled"),whatsappEnabled:d.has("whatsappEnabled"),bookingEnabled:d.has("bookingEnabled")};
-   const {version,...input}=payload;const out=await request("settings","PUT",input,version);setSettings(await request("settings"));await refresh();setMessage(`Configuración guardada; recordatorio obligatorio de 2 horas conservado. ${out.affectedAppointments} citas futuras conservadas. ${out.warnings.join(" ")}`);
+   const {version,...input}=payload;const out=await request("settings","PUT",{...input,calendarMirrorEnabled:d.has("calendarMirrorEnabled"),googleCalendarId:text(d,"googleCalendarId")},version);setSettings(await request("settings"));await refresh();setMessage(`Configuración guardada; recordatorio obligatorio de 2 horas conservado. ${out.affectedAppointments} citas futuras conservadas. ${out.warnings.join(" ")}`);
   })}>
    <div className="settings-fields">
     <Field label="Nombre de clínica"><input name="clinicName" defaultValue={settings.clinicName} maxLength={100}/></Field>
@@ -201,6 +201,10 @@ export function AdminPanel(){
    <p className="muted">Siempre se conserva el recordatorio obligatorio de 2 horas, además de las horas y días seleccionados. Los cambios se aplican a nuevos avisos; las citas ya creadas conservan su programación.</p>
    <p className="muted">El WhatsApp del centro se obtiene de la instancia Wawp conectada. Si no se puede resolver, el servidor puede definir CLINIC_NOTICE_WHATSAPP. El correo usa CLINIC_NOTICE_EMAIL. Los permisos de envío se mantienen.</p>
    <div className="settings-fields">{(["emailEnabled","whatsappEnabled","bookingEnabled"] as const).map((k,i)=><label className="check" key={k}><input name={k} type="checkbox" defaultChecked={settings[k]}/>{["Canal correo disponible","Canal WhatsApp disponible","Reservas públicas habilitadas (solo tras validar operación real)"][i]}</label>)}</div>
+   <h3>Google Calendar: espejo de la agenda</h3>
+   <label className="check"><input name="calendarMirrorEnabled" type="checkbox" defaultChecked={settings.calendarMirrorEnabled}/>Activar espejo app → Google Calendar</label>
+   <Field label="ID del calendario de Google" help="ID de Integrar calendario, no su URL. Tras encolar eventos no se puede cambiar sin revisión operativa."><input name="googleCalendarId" defaultValue={settings.googleCalendarId} maxLength={254} autoComplete="off"/></Field>
+   <p className="muted">La aplicación manda; Google no modifica citas ni bloquea horarios. Se copia el nombre del paciente en el título «Cita – Nombre Apellido», fecha y duración, sin teléfono, correo ni datos clínicos. El paciente no recibe invitaciones ni acceso al calendario. Desactivar pausa el espejo, no borra Google. Además requiere habilitación explícita del servidor y de n8n. Al activar se encolan las citas futuras.</p>
    <div className="actions"><Button disabled={busy}>Guardar configuración</Button></div>
   </form></section>}
  </div>;
