@@ -47,7 +47,10 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 ### Correo local con Mailpit (enlace mágico)
 
 En desarrollo, con `SMTP_HOST` local (`127.0.0.1`/`localhost`) y `NODE_ENV` distinto de
-`production`, el enlace mágico sale por SMTP plano sin TLS y sin usuario. En cualquier otro
+`production`, el enlace mágico sale por SMTP plano sin TLS y sin usuario.
+Para un capturador local en producción se puede activar explícitamente
+`SMTP_ALLOW_INSECURE_LOCAL=true`, solo con `SMTP_HOST=127.0.0.1` o `localhost`
+y `SMTP_SECURE=false`; las credenciales son opcionales en ese caso. No usarlo para un relay remoto. En cualquier otro
 host se mantiene TLS obligatorio con certificado verificado.
 
 ```sh
