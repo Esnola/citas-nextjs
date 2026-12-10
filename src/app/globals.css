@@ -25,8 +25,8 @@ textarea{min-height:6rem;resize:vertical}input:focus-visible,select:focus-visibl
 
 .booking-panel>button{margin:0 1rem 1rem 0}.booking-panel .field-row>label{margin:.5rem 0 1rem}.field-row{row-gap:.25rem}
 
-.admin-workspace{max-width:80rem;margin:auto}.admin-workspace .booking-panel{margin:1.5rem 0}.agenda-day{margin:2rem 0;padding:1.5rem;background:var(--panel)}.agenda-day h3{font-size:1.2rem;font-weight:650}.agenda-entry{display:flex;justify-content:space-between;gap:1rem;padding:1rem 0;border-top:1px solid var(--secondary);align-items:center}.admin-workspace fieldset{margin:1rem 0;padding:1rem;border:1px solid var(--muted);min-width:0}.rule-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}.patient-list li{padding:1rem 0;border-bottom:1px solid var(--secondary)}.admin-workspace button{min-height:48px}.admin-workspace p,.agenda-entry strong{overflow-wrap:anywhere}.admin-workspace form>button{margin:1rem 0}.admin-workspace input{max-width:100%}@media(max-width:760px){.agenda-entry{align-items:stretch;flex-direction:column}.rule-row{grid-template-columns:1fr}.agenda-day{padding:1rem}.admin-workspace nav{gap:.6rem}.admin-workspace nav button{flex:1 1 45%;white-space:normal}}
-dialog.modal{padding:0;border:0;background:var(--panel);color:var(--foreground);width:min(36rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.35);margin:auto}dialog.modal::backdrop{background:rgba(0,0,0,.5)}dialog.modal .booking-panel{margin:0}.patient-list li{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.admin-workspace{max-width:80rem;margin:auto}.admin-workspace .booking-panel{margin:1.5rem 0}.agenda-day{margin:2rem 0;padding:1.5rem;background:var(--panel)}.agenda-day h3{font-size:1.2rem;font-weight:650}.agenda-entry{display:flex;justify-content:space-between;gap:1rem;padding:1rem 0;border-top:1px solid var(--secondary);align-items:center}.admin-workspace fieldset{margin:1rem 0;padding:1rem;border:1px solid var(--muted);min-width:0}.rule-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}.admin-workspace button{min-height:48px}.admin-workspace p,.agenda-entry strong{overflow-wrap:anywhere}.admin-workspace form>button{margin:1rem 0}.admin-workspace input{max-width:100%}@media(max-width:760px){.agenda-entry{align-items:stretch;flex-direction:column}.rule-row{grid-template-columns:1fr}.agenda-day{padding:1rem}.admin-workspace nav{gap:.6rem}.admin-workspace nav button{flex:1 1 45%;white-space:normal}}
+dialog.modal{padding:0;border:0;background:var(--panel);color:var(--foreground);width:min(36rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.35);margin:auto}dialog.modal::backdrop{background:rgba(0,0,0,.5)}dialog.modal .booking-panel{margin:0}
 .admin-workspace button.danger{background:#b42318;color:#fff}.admin-workspace button.danger:disabled{background:#d0d5dd;color:#667085;cursor:not-allowed}
 
 
@@ -40,3 +40,13 @@ dialog.modal{padding:0;border:0;background:var(--panel);color:var(--foreground);
 .patient-search-input button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .booking-panel.patient-toolbar>button{margin:0;flex-shrink:0;white-space:nowrap}
 @media(max-width:480px){.patient-toolbar{padding:1rem;gap:.5rem}.patient-toolbar>button{padding-inline:.75rem}}
+
+/* Patient cards use the existing clinical palette and local browser ordering. */
+.patient-list{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;list-style:none;padding:0}
+.patient-list li{display:flex;flex-direction:column;align-items:stretch;gap:.5rem;min-width:0;padding:0 1rem;border:1px solid var(--secondary);border-radius:var(--radius);background:var(--panel);box-shadow:0 2px 6px color-mix(in srgb,var(--foreground) 8%,transparent);cursor:grab}
+.patient-list li:active{cursor:grabbing}.patient-list li.patient-dragging{opacity:.5;border-color:var(--primary)}
+.patient-list strong{overflow-wrap:anywhere}.patient-list p{margin:0}
+.patient-card-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:auto}
+.patient-card-actions button{padding-inline:.75rem}
+@media(min-width:640px){.patient-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1024px){.patient-list{grid-template-columns:repeat(3,minmax(0,1fr))}}
