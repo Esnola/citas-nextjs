@@ -17,6 +17,10 @@ async function route(req:Request,ctx:Context){
   const etag=(v:{version?:number},status=200)=>{const r=api.json(v,status);if(v.version)r.headers.set("ETag",`"${v.version}"`);return r;};
   const ver=()=>admin.version(req.headers.get("If-Match"));
   if(path==="agenda"&&method==="GET")return api.json(await admin.agenda(pool,actor,q));
+  if(path==="working-hours"&&(method==="GET"||method==="PUT")){
+   const out=method==="GET"?await admin.workingHours(pool,actor):await admin.saveWorkingHours(pool,actor,input,req.headers.get("If-Match"));
+   const response=api.json(out);response.headers.set("ETag",`"${out.version}"`);return response;
+  }
   if(path==="resources"){
    if(method==="GET")return api.json(await admin.resources(pool,actor));
    if(method==="POST")return etag(await admin.saveResource(pool,actor,input),201);

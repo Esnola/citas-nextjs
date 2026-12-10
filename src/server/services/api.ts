@@ -9,6 +9,8 @@ import { BusinessError,fail } from "./errors";
 import type { Actor } from "./scheduling";
 export function json(v:unknown,status=200){return Response.json(v,{status,headers:{"Cache-Control":"private, no-store"}});}
 const messages:Record<string,string>={
+ WORKING_HOURS_CONFLICT:"El horario ha cambiado. Recárgalo antes de guardar.",
+ WORKING_HOURS_NOT_CONFIGURED:"No hay una agenda configurada. Contacta con administración técnica.",
  EMAIL_ALREADY_IN_USE:"Este correo ya pertenece a otra cuenta. Usa un correo diferente.",
  WAWP_NOT_CONFIGURED:"WhatsApp cerrado: configura WAWP_INSTANCE_ID, WAWP_ACCESS_TOKEN y WAWP_WEBHOOK_SECRET (mínimo 48 caracteres) en el servidor.",
  WAWP_WEBHOOK_NOT_CONFIGURED:"El webhook Wawp no tiene un secreto de servidor válido.",

@@ -1,5 +1,5 @@
 import "server-only";
-import { createHmac,timingSafeEqual } from "node:crypto";
+import { createHash,createHmac,timingSafeEqual } from "node:crypto";
 import type { Pool,PoolClient } from "pg";
 import { z } from "zod";
 import { parsePhoneNumberFromString } from "libphonenumber-js/max";
@@ -15,12 +15,14 @@ const phone=z.string().refine(v=>!!parsePhoneNumberFromString(v)?.isValid()).tra
 export const patientInput=z.strictObject({name,email:z.email().max(255).transform(v=>v.trim().toLowerCase()),phoneE164:phone,timezone,active:z.boolean().default(true),channels:z.array(channel).max(2).optional()});
 const resourceInput=z.strictObject({name,active:z.boolean().default(false)});
 const rule=z.strictObject({weekday:z.number().int().min(0).max(6),startTime:z.string().regex(/^\d{2}:\d{2}$/),endTime:z.string().regex(/^\d{2}:\d{2}$/),active:z.boolean()}).refine(v=>v.startTime<v.endTime&&v.endTime<="23:59"&&v.startTime<="23:59"&&Number(v.startTime.slice(3))<60&&Number(v.endTime.slice(3))<60);
-export const rulesInput=z.strictObject({resourceId:uuid,rules:z.array(rule).max(100)}).superRefine((v,ctx)=>{
+function checkRules(v:{rules:z.infer<typeof rule>[]},ctx:z.RefinementCtx){
  for(let i=0;i<v.rules.length;i++)for(let j=i+1;j<v.rules.length;j++){
   const a=v.rules[i],b=v.rules[j];
   if(a.active&&b.active&&a.weekday===b.weekday&&a.startTime<b.endTime&&a.endTime>b.startTime)ctx.addIssue({code:"custom",message:"Overlapping rules",path:["rules"]});
  }
-});
+}
+export const rulesInput=z.strictObject({resourceId:uuid,rules:z.array(rule).max(100)}).superRefine(checkRules);
+const workingHoursInput=z.strictObject({rules:z.array(rule).max(100)}).superRefine(checkRules);
 export const settingsInput=z.strictObject({
  clinicName:z.string().trim().max(100),clinicAddress:z.string().max(500),
  customTimezone:z.boolean(),timezone:timezone.default("Europe/Madrid"),
@@ -60,6 +62,40 @@ export async function saveRules(pool:Pool,actor:Actor,input:unknown,expected:num
   await c.query("UPDATE resources SET version=version+1,updated_at=clock_timestamp() WHERE id=$1",[r.id]);
   await repo.audit(c,actor.id,"availability.replaced",r.id,"resource");
   return {version:r.version+1,affectedAppointments:await warnings(c,r.id)};
+ });
+}
+// A clinic-wide editor over the existing per-capacity rules, not a second calendar.
+async function workingHoursState(c:PoolClient){
+ const resources=z.array(z.object({id:uuid,version:z.number(),active:z.boolean()})).parse((await c.query("SELECT id,version,active FROM resources ORDER BY id")).rows);
+ const rows=z.array(z.object({resourceId:uuid,weekday:z.number(),startTime:z.string(),endTime:z.string(),active:z.boolean()})).parse((await c.query(`SELECT resource_id AS "resourceId",weekday,start_time::text AS "startTime",end_time::text AS "endTime",active
+  FROM availability_rules ORDER BY resource_id,weekday,start_time,end_time,active`)).rows);
+ const {timezone}=await repo.settings(c);
+ const version=createHash("sha256").update(JSON.stringify({resources,rows,timezone})).digest("hex");
+ const active=resources.filter(r=>r.active),scope=active.length?active:resources;
+ const schedule=(id:string)=>rows.filter(r=>r.resourceId===id&&r.active).map(r=>({weekday:r.weekday,startTime:r.startTime.slice(0,5),endTime:r.endTime.slice(0,5),active:true}));
+ const rules=scope.length?schedule(scope[0].id):[];
+ const mixed=scope.some(r=>JSON.stringify(schedule(r.id))!==JSON.stringify(rules));
+ return {version,rules,mixed,timezone,canEdit:resources.length>0,enabled:active.length>0};
+}
+export async function workingHours(pool:Pool,actor:Actor){
+ admin(actor);return transaction(pool,workingHoursState);
+}
+export async function saveWorkingHours(pool:Pool,actor:Actor,input:unknown,header:string|null){
+ admin(actor);const v=workingHoursInput.parse(input);
+ if(!header)fail("PRECONDITION_REQUIRED",428);
+ const expected=z.string().regex(/^"[a-f0-9]{64}"$/).parse(header).slice(1,-1);
+ return transaction(pool,async c=>{
+  const before=await workingHoursState(c);
+  if(before.version!==expected)fail("WORKING_HOURS_CONFLICT",412);
+  if(!before.canEdit)fail("WORKING_HOURS_NOT_CONFIGURED",422);
+  // Replace only future availability. Appointments, capacity activation and
+  // notification/calendar queues are deliberately untouched.
+  await c.query("DELETE FROM availability_rules");
+  for(const x of v.rules)await c.query(`INSERT INTO availability_rules(resource_id,weekday,start_time,end_time,active)
+   SELECT id,$1,$2,$3,$4 FROM resources`,[x.weekday,x.startTime,x.endTime,x.active]);
+  await c.query("UPDATE resources SET version=version+1,updated_at=clock_timestamp()");
+  await repo.audit(c,actor.id,"availability.weekly_replaced","clinic","settings");
+  return {...await workingHoursState(c),affectedAppointments:await warnings(c)};
  });
 }
 export async function timeOff(pool:Pool,actor:Actor,input:unknown){admin(actor);const v=range.parse(input);return {items:(await pool.query('SELECT id,resource_id AS "resourceId",starts_at AS "startsAt",ends_at AS "endsAt",reason FROM time_off WHERE starts_at<$2 AND ends_at>$1 AND ($3::uuid IS NULL OR resource_id=$3) ORDER BY starts_at,id LIMIT 2001',[v.from,v.to,v.resourceId??null])).rows};}

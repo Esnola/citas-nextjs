@@ -5,12 +5,12 @@ import { Button } from "@/components/ui/button";
 import { AppointmentStatusBadge } from "@/components/appointment-status-badge";
 import { appointmentStatuses } from "@/lib/appointment-status";
 import { AppointmentCalendar,type CalendarSlot } from "@/components/appointment-calendar";
+import { WorkingHoursEditor } from "@/components/working-hours-editor";
 
 type Resource={id:string;name:string;active:boolean;version:number};
 type Appointment={id:string;patientId:number;patientName:string;email:string;phoneE164:string;resourceId:string;resourceName:string;startsAt:string;endsAt:string;status:string;version:number;patientNotes:string|null;adminNotes:string|null;patientConfirmedAt:string|null;rescheduleRequestedAt:string|null};
 type Block={id:string;resourceId:string;startsAt:string;endsAt:string;reason:string|null};
 type Patient={id:number;name:string;email:string;phoneE164:string;timezone:string;active:boolean;version:number};
-type Rule={weekday:number;startTime:string;endTime:string;active:boolean};
 type Settings={version:number;clinicName:string;clinicAddress:string;timezone:string;durationMinutes:number;minNoticeMinutes:number;maxHorizonDays:number;cancellationWindowHours:number;reminderHours:number;reminderDays:number;emailEnabled:boolean;whatsappEnabled:boolean;bookingEnabled:boolean;calendarMirrorEnabled:boolean;googleCalendarId:string};
 type Agenda={timezone:string;appointments:Appointment[];blocks:Block[];hours:{resourceId:string;startsAt:string;endsAt:string}[];truncated:boolean};
 type PatientChannels=Record<"email"|"whatsapp",{enabled:boolean;optedOut:boolean}>;
@@ -34,14 +34,12 @@ function Modal({title,onClose,children}:{title:string;onClose:()=>void;children:
  useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();},[]);
  return <dialog ref={ref} className="modal" aria-label={title} onClose={onClose} onClick={e=>{if(e.target===ref.current)onClose();}}><div className="modal-body">{children}</div></dialog>;
 }
-const days=["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
 export function AdminPanel(){
  const [tab,setTab]=useState("agenda"),[resources,setResources]=useState<Resource[]>([]),[agenda,setAgenda]=useState<Agenda>(emptyAgenda),[settings,setSettings]=useState<Settings|null>(null);
  const [date,setDate]=useState(()=>Temporal.Now.plainDateISO("Europe/Madrid").toString()),[view,setView]=useState("day"),[resource,setResource]=useState(""),[search,setSearch]=useState("");
  const [message,setMessage]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[realtime,setRealtime]=useState(false),[selected,setSelected]=useState<Appointment|null>(null);
  const [rescheduleSlot,setRescheduleSlot]=useState<CalendarSlot|null>(null),[manualSlot,setManualSlot]=useState<CalendarSlot|null>(null),[calendarRevision,setCalendarRevision]=useState(0);
  const [rescheduleValid,setRescheduleValid]=useState(false),[manualValid,setManualValid]=useState(false);
- const [rules,setRules]=useState<Rule[]>([]),[ruleResource,setRuleResource]=useState<Resource|null>(null);
  const [patients,setPatients]=useState<Patient[]>([]),[patient,setPatient]=useState<Patient|null>(null),[history,setHistory]=useState<Appointment[]>([]),[patientQ,setPatientQ]=useState(""),[patientCursor,setPatientCursor]=useState<string|null>(null),[historyCursor,setHistoryCursor]=useState<string|null>(null),[patientOpen,setPatientOpen]=useState(false),[patientPending,setPatientPending]=useState(0),[patientChannels,setPatientChannels]=useState<PatientChannels>(noChannels);
  const [patientLoading,setPatientLoading]=useState(false);
  const [customTimezone,setCustomTimezone]=useState(false);
@@ -117,7 +115,7 @@ export function AdminPanel(){
  const visible=agenda.appointments.filter(a=>`${a.patientName} ${a.email} ${a.phoneE164}`.toLowerCase().includes(search.toLowerCase()));
  return <div className="admin-workspace">
   <header><p className="eyebrow">RECEPCIÓN</p><h1>Administración</h1><p className="muted">La cita confirmada no acredita que sus avisos hayan sido entregados.</p></header>
-  <nav className="actions admin-tabs" aria-label="Administración">{[["agenda","Agenda"],["resources","Recursos y horarios"],["patients","Pacientes"],["manual","Cita manual"],["settings","Configuración"]].map(([key,label])=><Button key={key} variant={tab===key?"default":"secondary"} onClick={()=>{setTab(key);setError("");setMessage("");}} aria-current={tab===key?"page":undefined}>{label}</Button>)}</nav>
+  <nav className="actions admin-tabs" aria-label="Administración">{[["agenda","Agenda"],["resources","Horario laborable"],["patients","Pacientes"],["manual","Cita manual"],["settings","Configuración"]].map(([key,label])=><Button key={key} variant={tab===key?"default":"secondary"} onClick={()=>{setTab(key);setError("");setMessage("");}} aria-current={tab===key?"page":undefined}>{label}</Button>)}</nav>
   <div role="status" aria-live="polite">{busy?"Guardando…":message}</div><p role="alert" className="form-message">{error}</p>
   {tab==="agenda"&&<section aria-labelledby="agenda-title"><h2 id="agenda-title">Agenda {view==="week"?"semanal":"diaria"}</h2>
    <p className="muted" role="status">{realtime?"En directo · SSE conectado":"Actualización reducida · consulta cada 15 segundos"}</p>
@@ -148,14 +146,7 @@ export function AdminPanel(){
     <fieldset><legend>Recursos afectados (todos o ninguno)</legend>{resources.map(r=><label className="check" key={r.id}><input type="checkbox" name="resourceIds" value={r.id}/>{r.name}</label>)}</fieldset><div className="field-row"><Field label="Inicio"><input name="startsAt" type="datetime-local" required/></Field><Field label="Fin"><input name="endsAt" type="datetime-local" required/></Field></div><Field label="Motivo interno (sin datos clínicos)"><input name="reason" maxLength={500}/></Field><Button disabled={busy}>Bloquear horario</Button>
    </form></section>
   </section>}
-  {tab==="resources"&&<section><h2>Recursos y horarios</h2><p className="notice">Activa un segundo recurso solo si representa atención simultánea real. Cambiar horarios o desactivar no cancela citas existentes.</p>
-   <div className="booking-panel"><form onSubmit={submit(async d=>{await request("resources","POST",{name:text(d,"name")});await refresh();})}><Field label="Nombre del nuevo recurso"><input name="name" maxLength={100} required/></Field><Button disabled={busy}>Añadir recurso inactivo</Button></form></div>
-   {resources.map(r=><form key={r.id+":"+r.version} className="booking-panel" onSubmit={submit(async d=>{const out=await request("resources/"+r.id,"PUT",{name:text(d,"name"),active:d.has("active")},r.version);await refresh();setMessage(`Guardado. ${out.affectedAppointments} citas futuras conservadas; revisa excepciones.`);})}><Field label="Nombre del recurso"><input name="name" defaultValue={r.name} required maxLength={100}/></Field><label className="check"><input type="checkbox" name="active" defaultChecked={r.active}/>Activo</label><div className="actions"><Button disabled={busy}>Guardar recurso</Button><Button type="button" variant="secondary" disabled={busy} onClick={()=>void run(async()=>{const out=await request("availability?resourceId="+r.id);setRuleResource(out.resource);setRules(out.rules);})}>Editar horarios de {r.name}</Button><Button type="button" variant="secondary" disabled={busy} onClick={()=>void run(async()=>{await request("resources/"+r.id,"DELETE",undefined,r.version);await refresh();})}>Desactivar {r.name}</Button></div></form>)}
-   {ruleResource&&<form className="booking-panel" onSubmit={submit(async()=>{const out=await request("availability","PUT",{resourceId:ruleResource.id,rules},ruleResource.version);setRuleResource({...ruleResource,version:out.version});await refresh();setMessage(`Horarios guardados; ${out.affectedAppointments} citas futuras conservadas.`);})}><h2>Horarios de {ruleResource.name}</h2>
-    {rules.map((r,i)=><fieldset key={i} className="rule-row"><legend>Tramo {i+1}</legend><Field label="Día"><select value={r.weekday} onChange={e=>setRules(rules.map((x,j)=>i===j?{...x,weekday:Number(e.target.value)}:x))}>{days.map((d,n)=><option key={d} value={n}>{d}</option>)}</select></Field><Field label="Apertura"><input type="time" value={r.startTime} required onChange={e=>setRules(rules.map((x,j)=>i===j?{...x,startTime:e.target.value}:x))}/></Field><Field label="Cierre"><input type="time" value={r.endTime} required onChange={e=>setRules(rules.map((x,j)=>i===j?{...x,endTime:e.target.value}:x))}/></Field><label className="check"><input type="checkbox" checked={r.active} onChange={e=>setRules(rules.map((x,j)=>i===j?{...x,active:e.target.checked}:x))}/>Tramo activo</label><Button type="button" variant="secondary" onClick={()=>setRules(rules.filter((_,j)=>i!==j))}>Quitar tramo {i+1}</Button></fieldset>)}
-    <div className="actions"><Button type="button" variant="secondary" onClick={()=>setRules([...rules,{weekday:1,startTime:"09:00",endTime:"13:00",active:true}])}>Añadir tramo</Button><Button disabled={busy}>Guardar horarios</Button></div>
-   </form>}
-  </section>}
+  {tab==="resources"&&<section className="booking-panel"><WorkingHoursEditor onSaved={()=>{setCalendarRevision(n=>n+1);void refresh().catch(e=>setError(e.message));}}/></section>}
   {tab==="manual"&&<section className="booking-panel"><h2>Crear cita manual</h2><p>La identidad existente por correo se reutiliza sin sobrescribirla. No se inicia sesión como paciente.</p>
    <form onSubmit={submit(async d=>{
     if(!manualSlot||!manualValid)throw new Error("Elige un día y una hora disponibles.");
@@ -223,6 +214,6 @@ export function AdminPanel(){
    <Field label="ID del calendario de Google" help="ID de Integrar calendario, no su URL. Tras encolar eventos no se puede cambiar sin revisión operativa."><input name="googleCalendarId" defaultValue={settings.googleCalendarId} maxLength={254} autoComplete="off"/></Field>
    <p className="muted">La aplicación manda; Google no modifica citas ni bloquea horarios. Se copia el nombre del paciente en el título «Cita – Nombre Apellido», fecha y duración, sin teléfono, correo ni datos clínicos. El paciente no recibe invitaciones ni acceso al calendario. Desactivar pausa el espejo, no borra Google. Además requiere habilitación explícita del servidor y de n8n. Al activar se encolan las citas futuras.</p>
    <div className="actions"><Button disabled={busy}>Guardar configuración</Button></div>
-  </form></section>}
+  </form><WorkingHoursEditor onSaved={()=>{setCalendarRevision(n=>n+1);void refresh().catch(e=>setError(e.message));}}/></section>}
  </div>;
 }

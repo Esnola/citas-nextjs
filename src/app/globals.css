@@ -79,3 +79,18 @@ dialog.modal{padding:0;border:0;background:var(--panel);color:var(--foreground);
 .calendar-time-list button{width:100%;font-variant-numeric:tabular-nums;justify-content:center}
 .calendar-time-list small{color:inherit;font-weight:400}
 @container(min-width:480px){.calendar-layout{grid-template-columns:minmax(0,1.3fr) minmax(10rem,1fr)}.calendar-hours{padding:0 0 0 1.25rem;border-top:0;border-left:1px solid var(--secondary)}}
+
+/* Weekly hours reuse the configuration grid, field, button and palette tokens. */
+.working-hours{margin-top:2rem}
+.working-hours>h3{font-size:1.25rem;font-weight:600}
+.working-week{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
+.admin-workspace .working-day{margin:0;min-width:0;border-color:var(--secondary)}
+.working-day legend{font-weight:600;padding:0 .25rem}
+.working-day-spans{display:grid;gap:1rem}
+.working-span{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;align-items:end}
+.booking-panel .working-hours .working-span>label{margin:0;min-width:0}
+.working-span input{font-variant-numeric:tabular-nums}
+.working-span>button{grid-column:1/-1;justify-self:start}
+.working-day-spans>button{justify-self:start}
+@media(min-width:640px){.working-week{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1024px){.working-week{grid-template-columns:repeat(3,minmax(0,1fr))}}

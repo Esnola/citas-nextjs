@@ -53,3 +53,13 @@ panel tiene 480 px disponibles; en paneles estrechos, horas debajo.
 La imagen facilitada solo aporta la composición: no se adopta su tema oscuro.
 Sin nueva identidad, fuentes ni colores. Sin revisión visual ni capturas por
 orden de no arrancar ni probar la aplicación.
+
+## Kit — horario laborable (Fase 8, NO PROBADO)
+
+`WorkingHoursEditor` reutiliza campos, checkboxes, botones y la rejilla de
+Configuración (1/2/3 columnas). Cada día de lunes a domingo ofrece abierto/cerrado
+y uno o más tramos. Horas `HH:mm` explícitas de 24 h, sin depender del formato
+12/24 h del sistema operativo. Paleta y tipografía existentes, sin nuevos tokens.
+Estados: carga, vacío/no configurado, cerrado, edición, error, conflicto,
+confirmación de unificación si procede y guardado. Sin revisión visual ni
+capturas por orden de no arrancar ni probar la aplicación.
