@@ -44,8 +44,7 @@ nodes=[
  code("Prepare calendar",r"""
 if ($env.CITAS_GCAL_MIRROR_ENABLED !== 'true') throw new Error('CALENDAR_GATE_CLOSED');
 if (!/^https:\/\/[^/?#]+$/.test($env.CITAS_INTERNAL_BASE_URL || '')) throw new Error('INTERNAL_HTTPS_ORIGIN_REQUIRED');
-const origin = new URL($env.CITAS_INTERNAL_BASE_URL);
-if (origin.username || origin.password) throw new Error('NO_URL_CREDENTIALS');
+if (($env.CITAS_INTERNAL_BASE_URL || '').includes('@')) throw new Error('NO_URL_CREDENTIALS');
 const input = $input.first();
 let raw;
 if (input.binary?.data) raw = await this.helpers.getBinaryDataBuffer(0, 'data');
