@@ -126,7 +126,7 @@ export function WorkingHoursEditor({onSaved}:{onSaved?:()=>void}){
       <TimeInput label="Cierre" accessibleLabel={`${name}, mañana: cierre`} value={day.spans[0].endTime} disabled={busy||!schedule.canEdit||unsupported}
        onChange={value=>update(day.weekday,d=>({...d,spans:d.spans.map((s,i)=>i===0?{...s,endTime:value}:s)}))}/>
       </div>
-      {day.afternoon&&<><h4>Tarde</h4><p className="muted">Pausa mínima de 1 hora tras la mañana.{morningEnd===null?" Completa antes el cierre de mañana.":""}</p><div className="working-span" id={`${editorId}-afternoon-${day.weekday}`}>
+      {day.afternoon&&<><h4>Tarde</h4><div className="working-span" id={`${editorId}-afternoon-${day.weekday}`}>
       <TimeInput label="Apertura" accessibleLabel={`${name}, tarde: apertura`} value={day.spans[1]?.startTime??""} disabled={busy||!schedule.canEdit||unsupported||morningEnd===null}
        minMinutes={morningEnd===null?0:morningEnd+afternoonBreakMinutes}
        onChange={value=>update(day.weekday,d=>({...d,spans:d.spans.map((s,i)=>i===1?{...s,startTime:value}:s)}))}/>
