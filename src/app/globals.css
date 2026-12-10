@@ -95,10 +95,8 @@ dialog.modal{padding:0;border:0;background:var(--panel);color:var(--foreground);
 @media(min-width:640px){.working-week{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(min-width:1024px){.working-week{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
-/* Synchronized 24 h dropdowns and manual entry, using the existing field styles. */
-.working-hours .working-span{grid-template-columns:minmax(0,1fr)}
+/* One compact editable 24 h field with native time suggestions. */
 .time-input{min-width:0}
-.time-input-title{display:block;font-size:.875rem;font-weight:600}
-.time-input-parts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}
-.booking-panel .working-hours .time-input label{min-width:0;margin:.5rem 0}
-.time-input input,.time-input select{font-variant-numeric:tabular-nums}
+.booking-panel .working-hours .time-input label{min-width:0;margin:0}
+.booking-panel .time-input input[type=text]{width:8rem;max-width:100%;font-variant-numeric:tabular-nums}
+.time-input .form-message{display:block;margin:.5rem 0}

@@ -64,12 +64,15 @@ Estados: carga, vacío/no configurado, cerrado, edición, error, conflicto,
 confirmación de unificación si procede y guardado. Sin revisión visual ni
 capturas por orden de no arrancar ni probar la aplicación.
 
-## Kit — hora 24 h (Fase 8b, NO PROBADO)
+## Kit — hora 24 h (Fase 8c, NO PROBADO)
 
-`ui/TimeInput` comparte un único valor `HH:mm` entre desplegable de hora 00–23,
-minutos de cinco en cinco (00–55) y campo de escritura manual (00–59).
-Un minuto escrito que no sea múltiplo de cinco se conserva como opción puntual,
-sin redondeo silencioso. Controles con etiquetas y foco existentes; misma paleta,
-tipografía y estados nativos deshabilitado/requerido/inválido.
-Se usa para apertura y cierre de todos los tramos del horario laborable.
+`ui/TimeInput` es un solo campo de texto `HH:mm` corto, con `inputMode="numeric"`
+y datalist de sugerencias cada cinco minutos (00:00–23:55). Sustituye los dos
+selects de 8b. La lista nativa depende del navegador; escribir siempre está
+habilitado, incluidos minutos fuera de las sugerencias, sin redondeo.
+Al teclear solo dígitos se inserta `:` (0930 → 09:30) para el teclado móvil.
+Al salir se valida HH:mm y se muestra error accesible en español; el patrón y
+la validación existente impiden guardar valores inválidos. Etiquetas, foco,
+paleta, tipografía y estilos de campo existentes, ancho máximo de 8 rem.
+Se usa para apertura y cierre de todos los horarios laborables.
 Sin cambios de API, validación servidor, BD ni citas. NO PROBADO; sin capturas.
