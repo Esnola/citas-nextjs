@@ -40,3 +40,16 @@ Contraste dominante de valor con neutros verdosos coherentes y una acción verde
 Capturas Chromium a 375/768/1440 px. Primera revisión: jerarquía del aviso de acceso desactivado y ruido del indicador de desarrollo eran los puntos débiles; el aviso se mantiene visible antes del campo y el indicador Next se desactiva. Segunda revisión: títulos legibles, sin desplazamiento horizontal, superficies sin borde+radio y CTA de 44 px. La baja opacidad del botón desactivado no comunica una acción disponible. El texto operativo permanece con contraste suficiente.
 
 La fotografía y una identidad definitiva se decidirán cuando existan marca y contenido de clínica. No bloquean esta base técnica.
+
+## Kit — calendario de citas (Fase 7, NO PROBADO)
+
+| Componente | Uso | Estados |
+|---|---|---|
+| `AppointmentCalendar` | Reserva y cambio de horario, pacientes y administración | Mes es-ES de lunes a domingo, hoy con punto, día seleccionado, hora seleccionada, días sin huecos y horas ocupadas deshabilitados, carga, error recuperable y mes vacío |
+
+Reutiliza `Button`, la paleta clínica, tipografía del sistema, foco y controles
+de al menos 44 px de alto. Mes a la izquierda y horas a la derecha cuando el
+panel tiene 480 px disponibles; en paneles estrechos, horas debajo.
+La imagen facilitada solo aporta la composición: no se adopta su tema oscuro.
+Sin nueva identidad, fuentes ni colores. Sin revisión visual ni capturas por
+orden de no arrancar ni probar la aplicación.
