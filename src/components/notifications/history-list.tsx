@@ -82,7 +82,7 @@ export function NotificationHistoryList() {
         <ol className="flex min-w-0 flex-col gap-4">
           {page.items.map(item => <li key={item.id} className="booking-panel">
             <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
-              <div className="min-w-0"><strong>{statusLabels[item.status]}</strong>
+              <div className="min-w-0"><strong className="management-badge" data-status={item.status}>{statusLabels[item.status]}</strong>
                 <p>{kindLabels[item.kind]} · {item.channel === "email" ? "Correo" : "WhatsApp"}</p>
                 <p className="break-all">{item.recipient}</p>
                 {item.status === "unknown" && <p className="mt-2 font-semibold">Atención: pudo enviarse. Reintentar puede duplicarlo.</p>}

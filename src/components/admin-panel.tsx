@@ -1,7 +1,6 @@
 "use client";
 import { cloneElement,isValidElement,useCallback,useEffect,useRef,useState,type FormEvent,type ReactNode,type ReactElement } from "react";
 import { Temporal } from "@js-temporal/polyfill";
-import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { AppointmentStatusBadge } from "@/components/appointment-status-badge";
 import { appointmentStatuses } from "@/lib/appointment-status";
@@ -112,7 +111,7 @@ export function AdminPanel(){
  const visible=agenda.appointments.filter(a=>`${a.patientName} ${a.email} ${a.phoneE164}`.toLowerCase().includes(search.toLowerCase()));
  return <div className="admin-workspace">
   <header><p className="eyebrow">RECEPCIÓN</p><h1>Administración</h1><p className="muted">La cita confirmada no acredita que sus avisos hayan sido entregados.</p></header>
-  <nav className="actions" aria-label="Administración">{[["agenda","Agenda"],["resources","Recursos y horarios"],["patients","Pacientes"],["manual","Cita manual"],["settings","Configuración"]].map(([key,label])=><Button key={key} variant={tab===key?"default":"secondary"} onClick={()=>{setTab(key);setError("");setMessage("");}} aria-current={tab===key?"page":undefined}>{label}</Button>)}<Link href="/admin/notificaciones">Historial de notificaciones</Link><Link href="/admin/plantillas">Plantillas</Link><Link href="/admin/conversaciones">Conversaciones</Link></nav>
+  <nav className="actions admin-tabs" aria-label="Administración">{[["agenda","Agenda"],["resources","Recursos y horarios"],["patients","Pacientes"],["manual","Cita manual"],["settings","Configuración"]].map(([key,label])=><Button key={key} variant={tab===key?"default":"secondary"} onClick={()=>{setTab(key);setError("");setMessage("");}} aria-current={tab===key?"page":undefined}>{label}</Button>)}</nav>
   <div role="status" aria-live="polite">{busy?"Guardando…":message}</div><p role="alert" className="form-message">{error}</p>
   {tab==="agenda"&&<section aria-labelledby="agenda-title"><h2 id="agenda-title">Agenda {view==="week"?"semanal":"diaria"}</h2>
    <p className="muted" role="status">{realtime?"En directo · SSE conectado":"Actualización reducida · consulta cada 15 segundos"}</p>
