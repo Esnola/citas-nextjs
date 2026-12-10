@@ -61,12 +61,15 @@ App:
 
 ```dotenv
 NOTIFICATIONS_ENABLED=false
+TEST_PHONE_ALLOWLIST=
 MESSAGE_TEMPLATES_ENABLED=false
 CONVERSATION_REPLIES_ENABLED=false
 WHATSAPP_INBOUND_ENABLED=false
 WHATSAPP_SYNC_ENABLED=false
 N8N_CONVERSATIONS_SYNC_WEBHOOK_URL=
 ```
+
+La excepción [TEST_PHONE_ALLOWLIST](PHASE4D_TEST_ALLOWLIST.md) solo abre el transporte WhatsApp hacia números exactos con el flag global falso. **No abre** `MESSAGE_TEMPLATES_ENABLED`, las respuestas ni sus gates de n8n.
 
 n8n, ausentes/false:
 

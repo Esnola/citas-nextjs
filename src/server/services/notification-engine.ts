@@ -23,7 +23,11 @@ const attempt=z.object({
  lock_token:z.uuid(),authorized_at:z.date().nullable(),finished_at:z.date().nullable(),outcome:z.string(),
 });
 export type Notification=z.infer<typeof notification>;
-export type TransportConfig={enabled:boolean;webhookUrl:string;webhookSecret:string;recipientSecret:string;appUrl:string};
+export type TransportConfig={enabled:boolean;testPhoneAllowlist?:string[];webhookUrl:string;webhookSecret:string;recipientSecret:string;appUrl:string};
+type TransportGate=Pick<TransportConfig,"enabled"|"testPhoneAllowlist">;
+function recipientAllowed(config:TransportGate,n:Pick<Notification,"channel"|"recipient">){
+ return config.enabled || (n.channel==="whatsapp" && (config.testPhoneAllowlist??[]).includes(n.recipient));
+}
 export async function transact<T>(pool:Pool,fn:(c:PoolClient)=>Promise<T>){
  const c=await pool.connect();
  try{await c.query("BEGIN");const value=await fn(c);await c.query("COMMIT");return value;}
@@ -71,8 +75,8 @@ async function eligible(c:PoolClient,n:Notification){
  if(["cancellation","clinic_notice","daily_digest","system_alert"].includes(n.kind)&&(await c.query("SELECT 1 FROM notifications WHERE id=$1 AND scheduled_for<clock_timestamp()-interval '1 day'",[n.id])).rowCount)return "expired";
  return null;
 }
-export async function claim(pool:Pool,enabled=true){
- if(!enabled)return [];
+export async function claim(pool:Pool,enabled=true,testPhoneAllowlist:string[]=[]){
+ if(!enabled&&!testPhoneAllowlist.length)return [];
  return transact(pool,async c=>{
   const rows=z.array(notification).parse((await c.query(`SELECT n.* FROM notifications n CROSS JOIN app_settings s
    WHERE s.id=1 AND n.status IN ('pending','failed') AND n.terminal_at IS NULL AND n.cancel_requested_at IS NULL
@@ -80,7 +84,8 @@ export async function claim(pool:Pool,enabled=true){
    AND CASE WHEN n.channel='email' THEN s.email_enabled ELSE s.whatsapp_enabled END
    AND ((n.kind NOT IN ('confirmation','reschedule','cancellation') AND NOT(n.kind='reminder' AND n.rendered_content IS NOT NULL)) OR $1::boolean)
    AND (n.kind<>'conversation_reply' OR $2::boolean)
-   ORDER BY n.scheduled_for,n.id LIMIT 25 FOR UPDATE OF n SKIP LOCKED`,[env().MESSAGE_TEMPLATES_ENABLED,env().CONVERSATION_REPLIES_ENABLED])).rows);
+   AND ($3::boolean OR (n.channel='whatsapp' AND n.recipient=ANY($4::text[])))
+   ORDER BY n.scheduled_for,n.id LIMIT 25 FOR UPDATE OF n SKIP LOCKED`,[env().MESSAGE_TEMPLATES_ENABLED,env().CONVERSATION_REPLIES_ENABLED,enabled,testPhoneAllowlist])).rows);
   const claims=[];
   for(const n of rows){
    // Do not claim new transports while their independent gates are closed.
@@ -99,14 +104,14 @@ async function closeWithoutSend(c:PoolClient,n:Notification,reason:string){
  await c.query("UPDATE notification_attempts SET outcome='skipped',finished_at=clock_timestamp(),error_code=$2 WHERE id=$1",[n.current_attempt_id,reason]);
  await event(c,n.current_attempt_id!,"skipped",{reason});
 }
-export async function authorize(pool:Pool,id:string,input:unknown,hash:string,config:Pick<TransportConfig,"enabled"|"recipientSecret">){
+export async function authorize(pool:Pool,id:string,input:unknown,hash:string,config:Pick<TransportConfig,"enabled"|"testPhoneAllowlist"|"recipientSecret">){
  const v=correlation.parse(input);
  return transact(pool,async c=>{
   // Same order as cancellation/rescheduling: agenda mutex before notification row.
   await c.query("SELECT pg_advisory_xact_lock(731042,1)");
   return inbox(c,"n8n",v.eventId,hash,"authorize",async()=>{
    const {n,a}=await lock(c,id,v);
-   if(!config.enabled)fail("TRANSPORT_DISABLED",503);
+   if(!recipientAllowed(config,n))fail("TRANSPORT_DISABLED",503);
    if(a.authorized_at||a.outcome!=="claimed"||n.current_attempt_id!==a.id||n.status!=="sending")return {decision:"skip",reason:"already_authorized_or_stale"};
    if(!n.lease_expires_at||(await c.query("SELECT $1::timestamptz<=clock_timestamp() AS expired",[n.lease_expires_at])).rows[0].expired)return {decision:"skip",reason:"lease_expired"};
    const reason=await eligible(c,n);
@@ -235,12 +240,12 @@ export async function dispatchVariables(c:PoolClient,n:Notification,appUrl:strin
  });
 }
 export async function dispatch(pool:Pool,config:TransportConfig,fetcher:typeof fetch=fetch){
- if(!config.enabled)fail("TRANSPORT_DISABLED",503);
+ if(!config.enabled&&!config.testPhoneAllowlist?.length)fail("TRANSPORT_DISABLED",503);
  const webhook=new URL(config.webhookUrl);
  const runId=z.object({id:z.uuid()}).parse((await pool.query("INSERT INTO dispatcher_runs(status) VALUES('running') RETURNING id")).rows[0]).id;
  let count=0;
  try{
-  const rows=await claim(pool,true);
+  const rows=await claim(pool,config.enabled,config.testPhoneAllowlist);
   await Promise.all(rows.map(async n=>{
    const c=await pool.connect();let variables;try{variables=await dispatchVariables(c,n,config.appUrl);}finally{c.release();}
    const eventId=randomUUID();
