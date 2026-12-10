@@ -11,6 +11,8 @@ export function json(v:unknown,status=200){return Response.json(v,{status,header
 const messages:Record<string,string>={
  PRECONDITION_FAILED:"La plantilla ha cambiado. Vuelve a cargarla antes de guardar.",
  MESSAGE_TEMPLATES_GATE_CLOSED:"El envío de plantillas sigue cerrado.",
+ TEMPLATE_ASSIGNED:"La plantilla está asignada a un evento. Asigna otra antes de eliminarla.",
+ TEMPLATE_NOT_CONFIGURED:"No hay una plantilla válida configurada para este canal y evento.",
  CONVERSATION_REPLIES_GATE_CLOSED:"Las respuestas desde la aplicación siguen cerradas.",
  WHATSAPP_SYNC_GATE_CLOSED:"La sincronización con Wawp sigue cerrada.",
  WHATSAPP_24H_WINDOW_CLOSED:"No hay un mensaje entrante dentro de las últimas 24 horas.",

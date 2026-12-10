@@ -2,11 +2,15 @@
 
 // UI-only contracts. The admin API owns validation, permissions and delivery gates.
 export type MessageTemplate = {
-  kind: "confirmation" | "reschedule" | "cancellation";
+  id?: string;
+  name: string;
+  kind: "confirmation" | "reschedule" | "cancellation" | "reminder";
   channel: "email" | "whatsapp";
+  interactive: boolean;
+  list: {title:string;footer:string;button:string;section:string};
   subject: string;
   body: string;
-  buttons: { label: string; reply: string }[];
+  buttons: { label: string; reply: string; action: "reply" | "confirm" | "cambiar"; description: string }[];
   version: number;
 };
 
@@ -47,7 +51,7 @@ export class AdminMessagingError extends Error {
 
 export async function adminMessagingRequest<T>(
   path: string,
-  options: { method?: "GET" | "POST" | "PUT"; body?: unknown; signal?: AbortSignal } = {},
+  options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
   const response = await fetch(`/api/admin/${path}`, {
     method: options.method ?? "GET",

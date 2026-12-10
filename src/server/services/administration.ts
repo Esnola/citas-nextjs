@@ -169,7 +169,7 @@ export async function saveSettings(pool:Pool,actor:Actor,input:unknown,expected:
   return {version:s.version+1,reminderOffsetsMinutes:v.reminderOffsetsMinutes,affectedAppointments:await warnings(c),warnings:(!v.emailEnabled&&!v.whatsappEnabled)?["CHANNELS_PAUSED_NO_NOTIFICATIONS"]:[]};
  });
 }
-const adminColumns=`a.id,a.patient_id AS "patientId",a.resource_id AS "resourceId",r.name AS "resourceName",u.name AS "patientName",u.email,u.phone_e164 AS "phoneE164",a.starts_at AS "startsAt",a.ends_at AS "endsAt",a.status,a.version,a.patient_notes AS "patientNotes",a.admin_notes AS "adminNotes"`;
+const adminColumns=`a.id,a.patient_id AS "patientId",a.resource_id AS "resourceId",r.name AS "resourceName",u.name AS "patientName",u.email,u.phone_e164 AS "phoneE164",a.starts_at AS "startsAt",a.ends_at AS "endsAt",a.status,a.version,a.patient_notes AS "patientNotes",a.admin_notes AS "adminNotes",a.patient_confirmed_at AS "patientConfirmedAt",a.reschedule_requested_at AS "rescheduleRequestedAt"`;
 export async function appointments(pool:Pool,actor:Actor,input:unknown,secret:string){
  admin(actor);const v=z.strictObject({...paging,from:utc,to:utc,status:z.enum(["confirmed","cancelled","completed","no_show"]).optional(),resourceId:uuid.optional()}).refine(v=>+new Date(v.to)>+new Date(v.from)&&+new Date(v.to)-+new Date(v.from)<=31*86400000).parse(input);
  const filter=JSON.stringify({...v,cursor:undefined,limit:undefined}),last=cursor(v.cursor,filter,secret);

@@ -1,5 +1,7 @@
 # Fase 4 — Plantillas y conversaciones (NO PROBADO)
 
+> Histórico de la fase 4. La [fase 4b](PHASE4B_TEMPLATES_WAWP.md) sustituye las secciones de seis plantillas fijas, opciones solo numéricas y falta de contrato de lista: añade catálogo/asignaciones, lista nativa acreditada por el código de citaswawp y resolución por `selectedRowId`. Los gates siguen cerrados.
+
 **Código para revisión, no activado ni desplegado.** No se ha llamado a una API de cuenta Wawp, enviado mensajes, configurado webhooks, importado workflows ni aplicado la migración. No se han ejecutado tests, lint, tipos, build de Next, auditorías o E2E, por orden expresa. Solo se ha ejecutado el generador local de exports `node automation/n8n/build.mjs`, que escribe JSON y no conecta a n8n ni a proveedores.
 
 ## Qué existía y qué cambia
