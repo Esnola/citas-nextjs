@@ -83,27 +83,29 @@ dialog.modal{padding:0;border:0;background:var(--panel);color:var(--foreground);
 /* Weekly hours reuse the configuration grid, field, button and palette tokens. */
 .working-hours{margin-top:2rem}
 .working-hours>h3{font-size:1.25rem;font-weight:600}
-.working-week{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
+.working-week{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:1rem}
 .admin-workspace .working-day{margin:0;min-width:0;border-color:var(--secondary)}
 .working-day legend{font-weight:600;padding:0 .25rem}
-.working-day-spans{display:grid;gap:1rem}
+.working-day-spans{display:grid;gap:1rem;container-type:inline-size}
 .working-span{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;align-items:end}
 .booking-panel .working-hours .working-span>label{margin:0;min-width:0}
 .working-span input{font-variant-numeric:tabular-nums}
 .working-span>button{grid-column:1/-1;justify-self:start}
 .working-day-spans>button{justify-self:start}
-@media(min-width:640px){.working-week{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(min-width:1024px){.working-week{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
 /* Compact 24 h field and a floating quarter-hour panel, following the supplied reference. */
 .time-input{min-width:0}
-.booking-panel .working-hours .time-input{display:grid;grid-template-columns:3.5rem minmax(0,8rem);align-items:center;gap:.5rem}
+.booking-panel .working-hours .time-input{display:grid;grid-template-columns:3.25rem minmax(0,5.5rem);align-items:center;gap:.25rem}
 .booking-panel .working-hours .time-input label{min-width:0;margin:0;font-size:.75rem;font-weight:500;color:var(--muted)}
 .time-input-control{position:relative;width:8rem;max-width:100%}
 .booking-panel .time-input input[type=text]{width:100%;margin-top:0;padding-right:2.25rem;font-variant-numeric:tabular-nums}
+.booking-panel .working-hours .time-input-control{width:5.5rem}
+.booking-panel .working-hours .time-input input[type=text]{font-size:.75rem;min-height:44px;padding:.5rem 1.5rem .5rem .5rem}
+.working-hours .time-input-icon{right:.375rem;width:.875rem;height:.875rem}
 .time-input-icon{position:absolute;width:1rem;height:1rem;right:.75rem;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--muted)}
 .time-input .form-message{display:block;grid-column:1/-1;margin:.5rem 0}
 .working-hours .working-span{grid-template-columns:minmax(0,1fr)}
+@container(min-width:18.5rem){.working-hours .working-span{grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;align-items:start}}
 .time-picker{position:fixed;z-index:60;display:flex;flex-direction:column;overflow:hidden;background:var(--panel);color:var(--foreground);border:1px solid var(--secondary);border-radius:calc(var(--radius)*2);box-shadow:0 8px 24px color-mix(in srgb,var(--foreground) 12%,transparent)}
 .time-picker>header{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem;flex-shrink:0}
 .time-picker>header strong{font-size:.875rem;font-weight:600}
@@ -113,6 +115,9 @@ dialog.modal{padding:0;border:0;background:var(--panel);color:var(--foreground);
 .time-picker-option[aria-pressed=true]{border-color:var(--primary)}
 .timezone-switch:disabled{opacity:.5;cursor:not-allowed}
 .working-day-spans h4{font-size:.875rem;font-weight:600;margin:0}
+.working-day-spans .working-period-badge{display:inline-flex;align-items:center;border:1px solid;border-radius:9999px;padding:.125rem .625rem;font-size:.75rem;font-weight:600;line-height:1.25rem}
+.working-day-spans .working-period-morning{background:#fef3c7;border-color:#fcd34d;color:#78350f}
+.working-day-spans .working-period-afternoon{background:#dbeafe;border-color:#93c5fd;color:#1e3a8a}
 .working-day-toggles{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:nowrap;margin-bottom:.75rem}
 .working-day .timezone-switch{gap:.5rem;min-height:44px;white-space:nowrap}
 .working-day .timezone-switch-track{width:2.5rem;height:1.5rem}

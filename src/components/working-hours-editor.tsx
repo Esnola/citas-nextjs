@@ -1,6 +1,7 @@
 "use client";
 import { useCallback,useEffect,useId,useState,type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { TimeInput,timeInputPattern } from "@/components/ui/time-input";
 import { afternoonBreakMinutes,clockLabel,clockMinutes } from "@/lib/working-hours";
 
@@ -119,14 +120,14 @@ export function WorkingHoursEditor({onSaved}:{onSaved?:()=>void}){
       </button>
      </div>
      {day.open?<div id={`${editorId}-day-${day.weekday}`} className="working-day-spans">
-      <h4>Mañana</h4>
+      <h4><Badge className="working-period-badge working-period-morning">Mañana</Badge></h4>
       <div className="working-span">
       <TimeInput label="Apertura" accessibleLabel={`${name}, mañana: apertura`} value={day.spans[0].startTime} disabled={busy||!schedule.canEdit||unsupported}
        onChange={value=>update(day.weekday,d=>({...d,spans:d.spans.map((s,i)=>i===0?{...s,startTime:value}:s)}))}/>
       <TimeInput label="Cierre" accessibleLabel={`${name}, mañana: cierre`} value={day.spans[0].endTime} disabled={busy||!schedule.canEdit||unsupported}
        onChange={value=>update(day.weekday,d=>({...d,spans:d.spans.map((s,i)=>i===0?{...s,endTime:value}:s)}))}/>
       </div>
-      {day.afternoon&&<><h4>Tarde</h4><div className="working-span" id={`${editorId}-afternoon-${day.weekday}`}>
+      {day.afternoon&&<><h4><Badge className="working-period-badge working-period-afternoon">Tarde</Badge></h4><div className="working-span" id={`${editorId}-afternoon-${day.weekday}`}>
       <TimeInput label="Apertura" accessibleLabel={`${name}, tarde: apertura`} value={day.spans[1]?.startTime??""} disabled={busy||!schedule.canEdit||unsupported||morningEnd===null}
        minMinutes={morningEnd===null?0:morningEnd+afternoonBreakMinutes}
        onChange={value=>update(day.weekday,d=>({...d,spans:d.spans.map((s,i)=>i===1?{...s,startTime:value}:s)}))}/>

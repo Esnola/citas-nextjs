@@ -129,3 +129,21 @@ con columna de etiqueta de 3,5 rem y selector de hasta 8 rem. Cada pareja
 etiqueta/campo ocupa una fila para caber también en las tarjetas estrechas.
 Asociación accesible, mensajes de error y validaciones intactos. Solo CSS y
 documentación; sin pruebas ni capturas.
+
+## Rótulos y fila compacta — Fase 8i (NO PROBADO)
+
+Los dos rótulos de franja del componente compartido `WorkingHoursEditor`
+(Configuración y pestaña Horario laborable) usan `Badge` con CSS explícito,
+sin depender de la generación de utilidades. En el código base revisado eran
+encabezados de texto sin Badge; no se ha determinado por qué faltaban.
+Mañana reutiliza la paleta ámbar existente: fondo `#fef3c7`, borde `#fcd34d`,
+texto `#78350f`; Tarde, la azul: `#dbeafe`, `#93c5fd`, `#1e3a8a`.
+Pastilla con borde de 1 px, radio completo, texto de 12 px y peso 600.
+
+Apertura y Cierre: etiqueta de 3,25 rem y campo de 5,5 rem, texto de 12 px,
+altura interactiva mínima de 44 px. Las cuatro piezas quedan en una fila cuando
+el interior de la tarjeta alcanza 18,5 rem; debajo se apilan las parejas.
+La rejilla adapta el número de días por fila a tarjetas de al menos 22 rem
+(o el ancho disponible en móvil), evitando estrecharlas en escritorio.
+Se mantienen etiquetas accesibles, errores, panel horario y validaciones.
+Solo revisión estática del código y diff; sin ejecución ni capturas.
