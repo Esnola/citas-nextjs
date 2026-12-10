@@ -143,7 +143,7 @@ export function TemplatesEditor(){
               <label>Etiqueta<input value={b.label} required maxLength={40} onChange={e=>update({...draft,buttons:draft.buttons.map((x,j)=>j===i?{...x,label:e.target.value}:x)})}/></label>
               <label>Descripción de la fila<input value={b.description} maxLength={80} onChange={e=>update({...draft,buttons:draft.buttons.map((x,j)=>j===i?{...x,description:e.target.value}:x)})}/></label>
               <label>Acción<select value={b.action} onChange={e=>update({...draft,buttons:draft.buttons.map((x,j)=>j===i?{...x,action:e.target.value as typeof b.action}:x)})}>
-                <option value="reply">Solo responder</option><option value="confirm">Confirmar asistencia</option><option value="cambiar">Solicitar cambio de cita</option>
+                <option value="reply">Solo responder</option><option value="confirm">Confirmar asistencia</option><option value="cambiar">Solicitar cambio de cita</option><option value="anular">Anular cita</option>
               </select></label>
               <label>Respuesta administrativa<textarea value={b.reply} required maxLength={300} rows={2} onChange={e=>update({...draft,buttons:draft.buttons.map((x,j)=>j===i?{...x,reply:e.target.value}:x)})}/></label>
               <Button variant="secondary" type="button" onClick={()=>update({...draft,buttons:draft.buttons.filter((_,j)=>j!==i)})}>Quitar opción {i+1}</Button>

@@ -10,7 +10,7 @@ export type MessageTemplate = {
   list: {title:string;footer:string;button:string;section:string};
   subject: string;
   body: string;
-  buttons: { label: string; reply: string; action: "reply" | "confirm" | "cambiar"; description: string }[];
+  buttons: { label: string; reply: string; action: "reply" | "confirm" | "cambiar" | "anular"; description: string }[];
   version: number;
 };
 

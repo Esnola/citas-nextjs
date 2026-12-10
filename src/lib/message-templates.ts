@@ -23,9 +23,9 @@ export const plainReply = z.string().trim().min(1).max(999).refine(v => issues(v
 const option = z.strictObject({
   label: z.string().trim().min(1).max(40).refine(v => issues(v, false) && !/[\n{}]/u.test(v)),
   reply: plainReply.refine(v => !/https:\/\/|\bwww\./iu.test(v)).pipe(z.string().max(300)),
-  action: z.enum(["reply", "confirm", "cambiar"]).default("reply"),
+  action: z.enum(["reply", "confirm", "cambiar", "anular"]).default("reply"),
   description: z.string().trim().max(80).refine(v => issues(v, false) && !/[\n{}]/u.test(v)).default(""),
-  rowId: z.string().regex(/^(reply|confirm|cambiar):[a-f0-9-]{36}\.[1-3]:[a-f0-9-]{36}$/).optional(),
+  rowId: z.string().regex(/^(reply|confirm|cambiar|anular):[a-f0-9-]{36}\.[1-3]:[a-f0-9-]{36}$/).optional(),
 });
 const listText = (max: number) => z.string().trim().min(1).max(max).refine(v => issues(v, false) && !/[\n{}]/u.test(v));
 export const listSettings = z.strictObject({

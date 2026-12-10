@@ -6,7 +6,7 @@ import { parsePhoneNumberFromString } from "libphonenumber-js/max";
 import * as repo from "../repositories/scheduling";
 import { fail } from "./errors";
 import { addDaysLocal,addMinutes,addHours,boundary,dateInZone,nextDate,dateSpan,dayOfWeek,expandRule,label,timezone,localDate,utc } from "./time";
-import { enqueue,invalidate,summaries } from "./notifications";
+import { enqueue,enqueueChangeRequest,invalidate,summaries } from "./notifications";
 export type Actor={id:number;role:"patient"|"admin"};
 const channel=z.enum(["email","whatsapp"]);
 export const bookingInput=z.strictObject({
@@ -144,14 +144,38 @@ export async function book(pool:Pool,actor:Actor,input:unknown,key?:string){
 export async function cancel(pool:Pool,actor:Actor,id:string,input:unknown,key?:string){
  z.uuid().parse(id);const v=cancelInput.parse(input);
  return transaction(pool,async c=>idempotent(c,actor,`cancel:${id}`,key,v,async()=>{
+  const result=await cancelInTransaction(c,actor,id);return {result,id,status:200};
+ }));
+}
+// Shared by HTTP and the authenticated WhatsApp selection, in their transaction.
+// The caller holds the scheduling advisory lock; never open a nested transaction.
+export async function cancelInTransaction(c:PoolClient,actor:Actor,id:string){
+  z.uuid().parse(id);
   const a=await repo.appointment(c,id);own(a,actor);const s=await repo.settings(c),now=await repo.clock(c);
   if(a.status!=="cancelled"){
    if(a.status!=="confirmed")fail("APPOINTMENT_STATE_CONFLICT");window(a,s,now,actor);
    await c.query("UPDATE appointments SET status='cancelled',cancelled_at=$2,cancelled_by=$3,version=version+1,updated_at=$2 WHERE id=$1",[id,now,actor.id]);
    await invalidate(c,id);const event=await repo.event(c,id,"cancelled",actor.id);await enqueue(c,{...a,booking_channels:await authorizedChannels(c,s,a.patient_id,a.booking_channels)},s,event,now,"cancellation");await repo.audit(c,actor.id,"appointment.cancelled",id);
   }
-  const result={appointment:await dto(c,(await repo.appointment(c,id))!,s,now)};return {result,id,status:200};
- }));
+  return {appointment:await dto(c,(await repo.appointment(c,id))!,s,now)};
+}
+export async function requestChangeInTransaction(c:PoolClient,actor:Actor,id:string,source:"link"|"whatsapp"){
+ z.uuid().parse(id);
+ const a=await repo.appointment(c,id);own(a,actor);
+ const s=await repo.settings(c),now=await repo.clock(c);
+ if(a.status!=="confirmed")fail("APPOINTMENT_STATE_CONFLICT");
+ window(a,s,now,actor);
+ const inserted=await c.query(`INSERT INTO appointment_change_requests(appointment_id,source)
+  VALUES($1,$2) ON CONFLICT(appointment_id) DO NOTHING RETURNING appointment_id`,[id,source]);
+ if(!inserted.rowCount)return {recorded:false};
+ await c.query("UPDATE appointments SET reschedule_requested_at=$2,version=version+1,updated_at=$2 WHERE id=$1",[id,now]);
+ const event=await repo.event(c,id,"change_requested",actor.id,{source});
+ await enqueueChangeRequest(c,a,s,event,now);
+ await repo.audit(c,actor.id,"appointment.change_requested",id);
+ return {recorded:true};
+}
+export async function requestChange(pool:Pool,actor:Actor,id:string){
+ return transaction(pool,c=>requestChangeInTransaction(c,actor,id,"link"));
 }
 export async function reschedule(pool:Pool,actor:Actor,id:string,input:unknown,key?:string){
  z.uuid().parse(id);const v=rescheduleInput.parse(input);

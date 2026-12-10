@@ -8,6 +8,8 @@ import { sign } from "../integrations/hmac";
 import { transact } from "./notification-engine";
 import { fail, BusinessError } from "./errors";
 import type { Actor } from "./scheduling";
+import { cancelInTransaction,requestChangeInTransaction } from "./scheduling";
+import { rescheduleUrl } from "./notifications";
 
 const uuid = z.uuid();
 const providerId = z.string().min(1).max(256).regex(/^[\x21-\x7e]+$/);
@@ -127,7 +129,7 @@ export const conversationImport = z.strictObject({
 async function automaticReply(c: PoolClient, convId: string, inboundId: string, text: string, receivedAt: Date, now: Date, selectedRowId?: string) {
   if ((!selectedRowId && !/^[1-3]$/.test(text.trim())) || +now-+receivedAt>300000) return;
   // An explicit rowId must match the saved snapshot. Never infer actions from titles.
-  if (selectedRowId && !/^(reply|confirm|cambiar):[a-f0-9-]{36}\.[1-3]:[a-f0-9-]{36}$/.test(selectedRowId)) return;
+  if (selectedRowId && !/^(reply|confirm|cambiar|anular):[a-f0-9-]{36}\.[1-3]:[a-f0-9-]{36}$/.test(selectedRowId)) return;
   const prompts = (await c.query(`SELECT m.id,m.reply_buttons,n.appointment_id,n.patient_id,n.id AS notification_id
     FROM conversation_messages m JOIN notifications n ON n.id=m.notification_id
     WHERE m.conversation_id=$1 AND m.direction='outbound' AND n.accepted_at IS NOT NULL AND n.cancel_requested_at IS NULL
@@ -167,19 +169,42 @@ async function automaticReply(c: PoolClient, convId: string, inboundId: string, 
   const recorded=prompt.appointment_id ? (await c.query(`INSERT INTO appointment_message_responses(prompt_id,inbound_id,appointment_id,action)
     VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING prompt_id`,[prompt.id,inboundId,prompt.appointment_id,chosen.action])).rowCount : 0;
   if(!recorded)return;
-  if(chosen.action==="confirm"||chosen.action==="cambiar"){
-    await c.query(`UPDATE appointments SET patient_confirmed_at=CASE WHEN $2='confirm' THEN clock_timestamp() ELSE NULL END,
-      reschedule_requested_at=CASE WHEN $2='cambiar' THEN clock_timestamp() ELSE NULL END,
-      version=version+1,updated_at=clock_timestamp() WHERE id=$1`,[prompt.appointment_id,chosen.action]);
-    if(chosen.action==="confirm")await c.query(`INSERT INTO appointment_events(appointment_id,actor_id,type,metadata)
+  let reply=chosen.reply;
+  if(chosen.action==="cambiar"||chosen.action==="anular"){
+    // Keep the consumed prompt, but roll back all action effects on a business
+    // refusal. Re-delivery must not turn a refusal into another action later.
+    await c.query("SAVEPOINT whatsapp_appointment_action");
+    try{
+      const actor={id:patient.patient_id,role:"patient" as const};
+      if(chosen.action==="anular"){
+        await cancelInTransaction(c,actor,prompt.appointment_id);
+        reply="Tu cita ha sido anulada. Hemos registrado la cancelación.";
+      }else{
+        await requestChangeInTransaction(c,actor,prompt.appointment_id,"whatsapp");
+        reply=`Puedes elegir el nuevo día y hora aquí: ${rescheduleUrl(prompt.appointment_id)}`;
+      }
+      await c.query("RELEASE SAVEPOINT whatsapp_appointment_action");
+    }catch(e){
+      if(!(e instanceof BusinessError))throw e;
+      await c.query("ROLLBACK TO SAVEPOINT whatsapp_appointment_action");
+      await c.query("RELEASE SAVEPOINT whatsapp_appointment_action");
+      reply=e.code==="CANCELLATION_WINDOW_PASSED"
+        ?"El plazo de cambio o anulación ha terminado. Tu cita no se ha modificado. Contacta con la clínica."
+        :"No se ha podido modificar tu cita. Contacta con la clínica.";
+    }
+  }
+  if(chosen.action==="confirm"){
+    await c.query(`UPDATE appointments SET patient_confirmed_at=clock_timestamp(),reschedule_requested_at=NULL,
+      version=version+1,updated_at=clock_timestamp() WHERE id=$1`,[prompt.appointment_id]);
+    await c.query(`INSERT INTO appointment_events(appointment_id,actor_id,type,metadata)
       VALUES($1,$2,'patient_confirmed',$3)`,[prompt.appointment_id,patient.patient_id,{source:"whatsapp",promptId:prompt.id}]);
     await c.query(`INSERT INTO audit_events(actor_id,action,entity,entity_id,changes)
-      VALUES($1,$2,'appointment',$3,$4)`,[patient.patient_id,chosen.action==="confirm"?"appointment.patient_confirmed":"appointment.change_requested",prompt.appointment_id,{source:"whatsapp",promptId:prompt.id}]);
+      VALUES($1,$2,'appointment',$3,$4)`,[patient.patient_id,"appointment.patient_confirmed",prompt.appointment_id,{source:"whatsapp",promptId:prompt.id}]);
   }
   if(conversationGates().replies){
     try {
       await replyEligibility(c,convId);
-      await queueReply(c,convId,chosen.reply,`auto-reply:${prompt.id}`,prompt.id);
+      await queueReply(c,convId,reply,`auto-reply:${prompt.id}`,prompt.id);
     } catch(e){if(!(e instanceof BusinessError))throw e;}
   }
   await c.query("UPDATE conversation_messages SET reply_to_message_id=$2 WHERE id=$1", [inboundId, prompt.id]);

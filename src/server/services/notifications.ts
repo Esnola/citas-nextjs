@@ -4,11 +4,34 @@ import { z } from "zod";
 import type { Appointment,Settings } from "../repositories/scheduling";
 import { addMinutes } from "./time";
 import { getTemplate } from "./message-templates";
-import { renderMessage,type RenderedContent } from "@/lib/message-templates";
+import { renderMessage,renderedContentSchema,type RenderedContent } from "@/lib/message-templates";
 import { formatInTimeZone } from "./notification-time";
 import { env } from "../env";
 import { trackOutgoing } from "./conversations";
 export function canonicalOffsets(values:number[]){return [...new Set([120,...values])].sort((a,b)=>a-b);}
+export function rescheduleUrl(id:string,appUrl=env().AUTH_URL){
+ return new URL(`/mis-citas/${id}/reprogramar`,appUrl).href;
+}
+function clinicMessage(a:Appointment,s:Settings,intro:string):RenderedContent{
+ return renderedContentSchema.parse({
+  subject:"Aviso de cita",templateVersion:"clinic-5b-v1",buttons:[],
+  message:`${intro}\nPaciente: ${a.patient_name}\nFecha actual: ${formatInTimeZone(a.starts_at,s.timezone,"date")}\nHora actual: ${formatInTimeZone(a.starts_at,s.timezone,"time")}\nTeléfono: ${a.phone_snapshot}`,
+ });
+}
+export async function enqueueChangeRequest(c:PoolClient,a:Appointment,s:Settings,eventId:string,now:Date){
+ const rendered=clinicMessage(a,s,"Solicitud de cambio de cita.");
+ const contacts=(await c.query("SELECT id,normalized_value FROM clinic_contacts WHERE active AND channel='whatsapp' AND normalized_value IS NOT NULL")).rows;
+ // Enqueue only; the existing dispatcher rechecks channel, contact and exact allowlist.
+ for(const contact of contacts){
+  const hash=createHash("sha256").update(contact.normalized_value).digest("hex");
+  await c.query(`INSERT INTO notifications(appointment_id,event_id,kind,channel,recipient,clinic_contact_id,template,
+   payload,scheduled_for,dedupe_key,rendered_content,template_version)
+   VALUES($1,$2,'clinic_notice','whatsapp',$3,$4,'clinic_notice',$5,$6,$7,$8,$9)
+   ON CONFLICT(dedupe_key) DO NOTHING`,
+   [a.id,eventId,contact.normalized_value,contact.id,{appointmentId:a.id},now,
+    `change-request:${a.id}:whatsapp:${hash}`,rendered,rendered.templateVersion]);
+ }
+}
 export async function invalidate(c:PoolClient,id:string){
  // Row ordering is deterministic after appointment locks, shared with authorize.
  await c.query("SELECT id FROM notifications WHERE appointment_id=$1 ORDER BY id FOR UPDATE",[id]);
@@ -38,8 +61,10 @@ export async function enqueue(c:PoolClient,a:Appointment,s:Settings,eventId:stri
    appointmentId:a.id,
    patientName:a.patient_name,clinicName:s.clinic_name,clinicAddress:s.clinic_address,
    dateLabel:formatInTimeZone(a.starts_at,s.timezone,"date"),timeLabel:formatInTimeZone(a.starts_at,s.timezone,"time"),
-   manageUrl:new URL("/mis-citas/"+a.id,env().AUTH_URL).href,
+   manageUrl:kind==="confirmation"||kind==="reschedule"?rescheduleUrl(a.id):new URL("/mis-citas/"+a.id,env().AUTH_URL).href,
   },notificationId);}catch{renderFailed=true;}
+  if(job.kind==="clinic_notice" && job.channel==="whatsapp" && kind==="cancellation")
+   rendered=clinicMessage(a,s,"Cita anulada.");
   const inserted=await c.query(`INSERT INTO notifications(appointment_id,event_id,kind,channel,recipient,patient_id,clinic_contact_id,template,payload,scheduled_for,dedupe_key,rendered_content,template_version,id)
    VALUES($1,$2,$3,$4,$5,$6,$7,$3,$8,$9,$10,$11,$12,$13) ON CONFLICT(dedupe_key) DO NOTHING RETURNING id`,
    [a.id,eventId,job.kind,job.channel,job.recipient,job.patientId,job.contactId,{...payload,...(job.offset===null?{}:{offsetMinutes:job.offset})},job.at,key,rendered,rendered?.templateVersion??null,notificationId]);
