@@ -120,3 +120,12 @@ en el endpoint técnico previo por capacidad, antes de modificar tablas.
 El cierre estrictamente posterior ya lo exige la validación existente. Sin
 migración ni modificación de citas o avisos. Solo revisión estática; sin pruebas
 ni capturas.
+
+## Etiquetas de hora — Fase 8h (NO PROBADO)
+
+Apertura/Cierre usan 12 px (escala del Badge existente), peso 500 y color
+secundario. Se alinean a la izquierda, en la misma fila que su campo HH:mm,
+con columna de etiqueta de 3,5 rem y selector de hasta 8 rem. Cada pareja
+etiqueta/campo ocupa una fila para caber también en las tarjetas estrechas.
+Asociación accesible, mensajes de error y validaciones intactos. Solo CSS y
+documentación; sin pruebas ni capturas.
