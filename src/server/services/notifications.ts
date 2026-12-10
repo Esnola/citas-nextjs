@@ -20,16 +20,26 @@ function clinicMessage(a:Appointment,s:Settings,intro:string):RenderedContent{
 }
 export async function enqueueChangeRequest(c:PoolClient,a:Appointment,s:Settings,eventId:string,now:Date){
  const rendered=clinicMessage(a,s,"Solicitud de cambio de cita.");
+ const destinations=new Map<string,{channel:"whatsapp"|"email";recipient:string;contactId:string|null;settingsRecipient:boolean}>();
+ for(const [channel,recipient] of [["whatsapp",s.clinic_phone],["email",s.clinic_email]] as const){
+  if(recipient)destinations.set(`${channel}:${recipient}`,{channel,recipient,contactId:null,settingsRecipient:true});
+ }
  const contacts=(await c.query("SELECT id,normalized_value FROM clinic_contacts WHERE active AND channel='whatsapp' AND normalized_value IS NOT NULL")).rows;
- // Enqueue only; the existing dispatcher rechecks channel, contact and exact allowlist.
+ // Preserve existing active WhatsApp contacts as extras, without duplicating the center.
  for(const contact of contacts){
-  const hash=createHash("sha256").update(contact.normalized_value).digest("hex");
+  const key=`whatsapp:${contact.normalized_value}`;
+  if(!destinations.has(key))destinations.set(key,{channel:"whatsapp",recipient:contact.normalized_value,contactId:contact.id,settingsRecipient:false});
+ }
+ // Enqueue only; the existing dispatcher rechecks channel, contact and exact allowlist.
+ for(const target of destinations.values()){
+  const hash=createHash("sha256").update(target.recipient).digest("hex");
   await c.query(`INSERT INTO notifications(appointment_id,event_id,kind,channel,recipient,clinic_contact_id,template,
    payload,scheduled_for,dedupe_key,rendered_content,template_version)
-   VALUES($1,$2,'clinic_notice','whatsapp',$3,$4,'clinic_notice',$5,$6,$7,$8,$9)
+   VALUES($1,$2,'clinic_notice',$3,$4,$5,'clinic_notice',$6,$7,$8,$9,$10)
    ON CONFLICT(dedupe_key) DO NOTHING`,
-   [a.id,eventId,contact.normalized_value,contact.id,{appointmentId:a.id},now,
-    `change-request:${a.id}:whatsapp:${hash}`,rendered,rendered.templateVersion]);
+   [a.id,eventId,target.channel,target.recipient,target.contactId,
+    {appointmentId:a.id,...(target.settingsRecipient?{clinicSettingsRecipient:true}:{})},now,
+    `change-request:${a.id}:${target.channel}:${hash}`,rendered,rendered.templateVersion]);
  }
 }
 export async function invalidate(c:PoolClient,id:string){

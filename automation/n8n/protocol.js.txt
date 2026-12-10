@@ -68,16 +68,16 @@ function protocol(crypto) {
     if (!Object.hasOwn(templates, body.template)) fail('UNKNOWN_TEMPLATE');
     if (body.template !== body.kind || v.eventKind !== body.kind ||
         !v.clinicName || !v.clinicAddress || !v.timezone) fail('INVALID_TEMPLATE_VARIABLES');
-    if (v.eventAction !== undefined && !['created', 'cancelled', 'rescheduled'].includes(v.eventAction)) fail('INVALID_EVENT_ACTION');
+    if (v.eventAction !== undefined && !['created', 'cancelled', 'rescheduled', 'change_requested'].includes(v.eventAction)) fail('INVALID_EVENT_ACTION');
     if (body.kind === 'clinic_notice') {
-      const notice = { created: 'Nueva cita en la agenda.', cancelled: 'Una cita ha sido cancelada.', rescheduled: 'Una cita ha sido reprogramada.' };
+      const notice = { created: 'Nueva cita en la agenda.', cancelled: 'Una cita ha sido cancelada.', rescheduled: 'Una cita ha sido reprogramada.', change_requested: 'Solicitud de cambio de cita.' };
       if (!Object.hasOwn(notice, v.eventAction)) fail('INVALID_EVENT_ACTION');
       templates.clinic_notice[1] = notice[v.eventAction];
     }
     if (v.manageUrl && !/^https:\/\/[^\s<>]+$/.test(v.manageUrl)) fail('INVALID_MANAGEMENT_URL');
     if (body.rendered !== undefined) {
       const r = body.rendered;
-      if (!['confirmation','reschedule','cancellation','reminder','conversation_reply'].includes(body.kind) ||
+      if (!['confirmation','reschedule','cancellation','reminder','conversation_reply','clinic_notice'].includes(body.kind) ||
           !r || typeof r !== 'object' || Array.isArray(r) ||
           Object.keys(r).some(k => !['subject','message','templateVersion','buttons','list'].includes(k)) ||
           typeof r.subject !== 'string' || !r.subject || r.subject.length > 120 || /[\r\n<>]/.test(r.subject) ||
@@ -85,6 +85,7 @@ function protocol(crypto) {
           typeof r.templateVersion !== 'string' || !/^[A-Za-z0-9._-]{1,40}$/.test(r.templateVersion) ||
           !Array.isArray(r.buttons) || r.buttons.length > 3 ||
           (body.channel !== 'whatsapp' && r.buttons.length)) fail('INVALID_RENDERED_TEMPLATE');
+      if (body.kind === 'clinic_notice' && (r.buttons.length || r.list !== undefined)) fail('INVALID_CLINIC_NOTICE');
       for (const [i,b] of r.buttons.entries()) if (!b || Object.keys(b).some(k => !['label','reply','action','description','rowId'].includes(k)) ||
           typeof b.label !== 'string' || !b.label || b.label.length > 40 || /[\r\n<>{}]/.test(b.label) ||
           typeof b.reply !== 'string' || !b.reply || b.reply.length > 300 || /[<>{}]|https?:\/\/|www\./i.test(b.reply) ||

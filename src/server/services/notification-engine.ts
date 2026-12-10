@@ -54,9 +54,13 @@ async function lock(c:PoolClient,id:string,v:z.infer<typeof correlation>){
  return {n,a};
 }
 async function eligible(c:PoolClient,n:Notification){
- const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
+ const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean(),clinic_phone:z.string().nullable(),clinic_email:z.string().nullable()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled,clinic_phone,clinic_email FROM app_settings WHERE id=1")).rows[0]);
  if(!settings[n.channel==="email"?"email_enabled":"whatsapp_enabled"])return "channel_disabled";
  if(n.cancel_requested_at)return "appointment_changed";
+ if(n.kind==="clinic_notice" && z.object({clinicSettingsRecipient:z.literal(true)}).safeParse(n.payload).success){
+  const current=n.channel==="whatsapp"?settings.clinic_phone:settings.clinic_email;
+  if(!current||current!==n.recipient)return "clinic_contact_changed";
+ }
  if((["confirmation","reschedule","cancellation"].includes(n.kind) || (n.kind==="reminder" && n.rendered_content)) && !env().MESSAGE_TEMPLATES_ENABLED)return "message_templates_gate_closed";
  if(n.kind==="conversation_reply" && (!n.conversation_id || !await conversationSendEligible(c,n.conversation_id)))return "conversation_reply_not_eligible";
  if(n.patient_id){

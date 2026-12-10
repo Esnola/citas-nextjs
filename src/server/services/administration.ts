@@ -25,7 +25,8 @@ const contact=z.strictObject({id:uuid.optional(),name,channel,normalizedValue:z.
  if(v.normalizedValue&&!(v.channel==="email"?z.email().safeParse(v.normalizedValue).success:phone.safeParse(v.normalizedValue).success))ctx.addIssue({code:"custom",message:"Invalid address"});
 });
 export const settingsInput=z.strictObject({
- clinicName:z.string().trim().max(100),clinicAddress:z.string().max(500),clinicPhone:phone.nullable(),timezone,
+ clinicName:z.string().trim().max(100),clinicAddress:z.string().max(500),clinicPhone:phone.nullable(),
+ clinicEmail:z.email().max(254).transform(v=>v.trim().toLowerCase()).nullable(),timezone,
  durationMinutes:z.number().int().min(5).max(480),minNoticeMinutes:z.number().int().min(0).max(525600),
  maxHorizonDays:z.number().int().min(1).max(365),cancellationWindowHours:z.number().int().min(0).max(720),
  reminderOffsetsMinutes:z.array(z.number().int().min(120).max(20160)).max(50).transform(v=>[...new Set([...v,120])].sort((a,b)=>a-b)),
@@ -149,7 +150,7 @@ export async function savePatient(pool:Pool,actor:Actor,input:unknown,id?:number
 }
 export async function getSettings(pool:Pool,actor:Actor){
  admin(actor);const c=await pool.connect();try{
-  const s=await repo.settings(c);return {version:s.version,clinicName:s.clinic_name,clinicAddress:s.clinic_address,clinicPhone:s.clinic_phone,timezone:s.timezone,durationMinutes:s.appointment_duration_minutes,minNoticeMinutes:s.min_notice_minutes,maxHorizonDays:s.max_horizon_days,cancellationWindowHours:s.cancellation_window_hours,reminderOffsetsMinutes:s.reminder_offsets_minutes,emailEnabled:s.email_enabled,whatsappEnabled:s.whatsapp_enabled,bookingEnabled:s.booking_enabled,contacts:(await c.query('SELECT id,name,channel,normalized_value AS "normalizedValue",active FROM clinic_contacts ORDER BY id')).rows};
+  const s=await repo.settings(c);return {version:s.version,clinicName:s.clinic_name,clinicAddress:s.clinic_address,clinicPhone:s.clinic_phone,clinicEmail:s.clinic_email,timezone:s.timezone,durationMinutes:s.appointment_duration_minutes,minNoticeMinutes:s.min_notice_minutes,maxHorizonDays:s.max_horizon_days,cancellationWindowHours:s.cancellation_window_hours,reminderOffsetsMinutes:s.reminder_offsets_minutes,emailEnabled:s.email_enabled,whatsappEnabled:s.whatsapp_enabled,bookingEnabled:s.booking_enabled,contacts:(await c.query('SELECT id,name,channel,normalized_value AS "normalizedValue",active FROM clinic_contacts ORDER BY id')).rows};
  }finally{c.release();}
 }
 export async function saveSettings(pool:Pool,actor:Actor,input:unknown,expected:number){
@@ -164,7 +165,7 @@ export async function saveSettings(pool:Pool,actor:Actor,input:unknown,expected:
    if(x.id)await c.query("UPDATE clinic_contacts SET name=$2,channel=$3,normalized_value=$4,active=$5 WHERE id=$1",[x.id,x.name,x.channel,value,x.active]);
    else await c.query("INSERT INTO clinic_contacts(name,channel,normalized_value,active) VALUES($1,$2,$3,$4)",[x.name,x.channel,value,x.active]);
   }
-  await c.query(`UPDATE app_settings SET clinic_name=$1,clinic_address=$2,clinic_phone=$3,timezone=$4,appointment_duration_minutes=$5,min_notice_minutes=$6,max_horizon_days=$7,cancellation_window_hours=$8,reminder_offsets_minutes=$9,email_enabled=$10,whatsapp_enabled=$11,booking_enabled=$12,version=version+1,updated_at=clock_timestamp() WHERE id=1`,[v.clinicName,v.clinicAddress,v.clinicPhone,v.timezone,v.durationMinutes,v.minNoticeMinutes,v.maxHorizonDays,v.cancellationWindowHours,v.reminderOffsetsMinutes,v.emailEnabled,v.whatsappEnabled,v.bookingEnabled]);
+  await c.query(`UPDATE app_settings SET clinic_name=$1,clinic_address=$2,clinic_phone=$3,timezone=$4,appointment_duration_minutes=$5,min_notice_minutes=$6,max_horizon_days=$7,cancellation_window_hours=$8,reminder_offsets_minutes=$9,email_enabled=$10,whatsapp_enabled=$11,booking_enabled=$12,clinic_email=$13,version=version+1,updated_at=clock_timestamp() WHERE id=1`,[v.clinicName,v.clinicAddress,v.clinicPhone,v.timezone,v.durationMinutes,v.minNoticeMinutes,v.maxHorizonDays,v.cancellationWindowHours,v.reminderOffsetsMinutes,v.emailEnabled,v.whatsappEnabled,v.bookingEnabled,v.clinicEmail]);
   await repo.audit(c,actor.id,"settings.saved","1","app_settings");
   return {version:s.version+1,reminderOffsetsMinutes:v.reminderOffsetsMinutes,affectedAppointments:await warnings(c),warnings:(!v.emailEnabled&&!v.whatsappEnabled)?["CHANNELS_PAUSED_NO_NOTIFICATIONS"]:[]};
  });
