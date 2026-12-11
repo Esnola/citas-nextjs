@@ -201,8 +201,9 @@ async function rescheduleInTransaction(c:PoolClient,actor:Actor,id:string,v:z.in
   }
   if(!channels.length&&actor.role!=="admin"&&!signedLink)fail("NO_USABLE_CHANNEL",422);
   await c.query("UPDATE appointments SET status='cancelled',cancelled_at=$2,cancelled_by=$3,version=version+1,updated_at=$2 WHERE id=$1",[id,now,actor.id]);await invalidate(c,id);
-  const event=await repo.event(c,id,"rescheduled",actor.id);
-  await enqueue(c,{...a,booking_channels:channels},s,event,now,"cancellation");
+  await repo.event(c,id,"rescheduled",actor.id);
+  // Retire the old slot without a cancellation notice. create() below enqueues
+  // the reschedule notice and reminders for the replacement appointment.
   // Account/admin changes retain their existing profile rules. Signed links reuse
   // the original owner's contact and clinical snapshots, not new-booking eligibility.
   const owner={id:a.patient_id,role:"patient" as const};

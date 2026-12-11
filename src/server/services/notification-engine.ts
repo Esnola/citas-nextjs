@@ -61,6 +61,15 @@ async function eligible(c:PoolClient,n:Notification){
  const settings=z.object({email_enabled:z.boolean(),whatsapp_enabled:z.boolean()}).parse((await c.query("SELECT email_enabled,whatsapp_enabled FROM app_settings WHERE id=1")).rows[0]);
  if(!settings[n.channel==="email"?"email_enabled":"whatsapp_enabled"])return "channel_disabled";
  if(n.cancel_requested_at)return "appointment_changed";
+ // Historical reschedules also enqueued cancellation notices for the old row.
+ // Only suppress that event's obsolete notices, never the successor's or a real cancellation.
+ if(n.appointment_id&&n.event_id&&["cancellation","clinic_notice"].includes(n.kind)){
+  const obsolete=await c.query(`SELECT 1 FROM appointment_events e
+   WHERE e.id=$2 AND e.appointment_id=$1 AND e.type='rescheduled'
+   AND NOT (e.metadata ? 'previousAppointmentId')
+   AND EXISTS(SELECT 1 FROM appointments successor WHERE successor.rescheduled_from=e.appointment_id)`,[n.appointment_id,n.event_id]);
+  if(obsolete.rowCount)return "appointment_changed";
+ }
  if(z.object({clinicSettingsRecipient:z.literal(true)}).safeParse(n.payload).success){
   if(!await isCurrentClinicRecipient(settings,n.channel,n.recipient))return "clinic_contact_changed";
  }
