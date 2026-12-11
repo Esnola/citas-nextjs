@@ -252,12 +252,12 @@ export async function sweep(pool:Pool){
  });
 }
 export async function dispatchVariables(c:PoolClient,n:Notification,appUrl:string){
- const s=z.object({clinic_name:z.string(),clinic_address:z.string(),timezone:z.string()}).parse((await c.query("SELECT clinic_name,clinic_address,timezone FROM app_settings WHERE id=1")).rows[0]);
- const a=n.appointment_id?z.object({starts_at:z.date(),patient_name:z.string()}).parse((await c.query("SELECT starts_at,patient_name FROM appointments WHERE id=$1",[n.appointment_id])).rows[0]):null;
+ const s=z.object({clinic_name:z.string(),clinic_address:z.string(),timezone:z.string(),cancellation_window_hours:z.number()}).parse((await c.query("SELECT clinic_name,clinic_address,timezone,cancellation_window_hours FROM app_settings WHERE id=1")).rows[0]);
+ const a=n.appointment_id?z.object({id:z.uuid(),version:z.number(),starts_at:z.date(),patient_name:z.string()}).parse((await c.query("SELECT id,version,starts_at,patient_name FROM appointments WHERE id=$1",[n.appointment_id])).rows[0]):null;
  const action=n.kind==="clinic_notice"?z.object({type:z.enum(["created","cancelled","rescheduled","change_requested"])}).parse((await c.query("SELECT type FROM appointment_events WHERE id=$1",[n.event_id])).rows[0]).type:undefined;
  return variablesSchema.parse({
   clinicName:s.clinic_name,clinicAddress:s.clinic_address,timezone:s.timezone,eventKind:n.kind,
-  manageUrl:n.appointment_id&&["confirmation","reschedule"].includes(n.kind)?rescheduleUrl(n.appointment_id,appUrl):new URL(n.appointment_id?"/mis-citas/"+n.appointment_id:"/admin/notificaciones",appUrl).href,
+  manageUrl:a&&["confirmation","reschedule","reminder"].includes(n.kind)?rescheduleUrl(a,s.cancellation_window_hours,appUrl):new URL(n.appointment_id?"/mis-citas/"+n.appointment_id:"/admin/notificaciones",appUrl).href,
   ...(action?{eventAction:action}:{}),
   ...(a?{appointmentId:n.appointment_id,patientName:a.patient_name,dateLabel:formatInTimeZone(a.starts_at,s.timezone,"date"),timeLabel:formatInTimeZone(a.starts_at,s.timezone,"time")}:
   n.kind==="daily_digest"?{count:z.object({count:z.number().int().min(0)}).parse(n.payload).count}:{}),

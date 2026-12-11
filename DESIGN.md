@@ -1,5 +1,17 @@
 # Dirección visual provisional — Citas
 
+## Cambio limitado desde el aviso — NO PROBADO
+
+`/cambiar-cita` reutiliza `AppointmentCalendar`, `Button`, `booking-panel`,
+`selection` y los mensajes accesibles existentes. Muestra clínica y horario
+actual; los datos personales y notas se conservan en servidor y no se muestran.
+Una única acción «Confirmar cambio», con selección de nuevo horario, espera,
+error, recuperación de hueco ocupado y confirmación local sin entrar en la cuenta.
+No ofrece navegación a otras citas desde este panel. El encabezado global conserva
+«Mis citas», que sigue exigiendo su propia sesión y no recibe la autorización
+del enlace. No se añaden identidad visual, tokens ni dependencias.
+Sin arranque, revisión visual ni capturas por la restricción de HANDOVER §2.
+
 No hay identidad de clínica facilitada ni marca de workspace. Estos tokens son exclusivamente una base funcional provisional, no una propuesta de identidad aprobada. No se inventan nombre, dirección, logo ni fotos de una clínica.
 
 ## Estructura y dirección

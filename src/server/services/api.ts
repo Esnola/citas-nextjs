@@ -9,6 +9,8 @@ import { BusinessError,fail } from "./errors";
 import type { Actor } from "./scheduling";
 export function json(v:unknown,status=200){return Response.json(v,{status,headers:{"Cache-Control":"private, no-store"}});}
 const messages:Record<string,string>={
+ RESCHEDULE_LINK_INVALID:"Este enlace no es válido, ha caducado o la cita ya ha cambiado. Contacta con la clínica.",
+ SLOT_UNCHANGED:"Elige un horario diferente al de tu cita actual.",
  WORKING_HOURS_BREAK_REQUIRED:"La tarde debe empezar al menos 1 hora después del cierre de mañana.",
  WORKING_HOURS_CONFLICT:"El horario ha cambiado. Recárgalo antes de guardar.",
  WORKING_HOURS_NOT_CONFIGURED:"No hay una agenda configurada. Contacta con administración técnica.",
