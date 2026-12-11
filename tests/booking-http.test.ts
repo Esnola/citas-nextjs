@@ -194,6 +194,17 @@ integration("Phase2 real HTTP + PostgreSQL transactions, no external transport",
   const preview=await call("/appointment-change","POST",{token},"");
   expect(preview.status).toBe(200);expect(preview.headers.get("Cache-Control")).toContain("no-store");
   expect(Object.keys(await preview.json()).sort()).toEqual(["clinic","endsAt","startsAt"]);
+  const expired=new URL(rescheduleUrl({id:a.id,version:a.version,starts_at:new Date(a.startsAt)},240,"https://fixture.invalid")).hash.slice(1);
+  expect((await call("/appointment-change","POST",{token:expired},"")).status).toBe(403);
+  // A stricter current deadline and a deactivated patient revoke an otherwise valid link.
+  await migrator.query("UPDATE app_settings SET cancellation_window_hours=120");
+  const deadline=await call("/appointment-change","POST",{token},"");
+  expect(deadline.status).toBe(409);
+  expect((await deadline.json()).error.code).toBe("CANCELLATION_WINDOW_PASSED");
+  await migrator.query("UPDATE app_settings SET cancellation_window_hours=24");
+  await migrator.query("UPDATE users SET active=false WHERE id=$1",[patient]);
+  expect((await call("/appointment-change","POST",{token},"")).status).toBe(403);
+  await migrator.query("UPDATE users SET active=true WHERE id=$1",[patient]);
   // The token neither signs in nor authorizes another patient/appointment API.
   expect((await call("/me/appointments","GET",undefined,"")).status).toBe(401);
   expect((await call(`/appointments/${other.id}`,"GET",undefined,"")).status).toBe(401);
@@ -204,6 +215,10 @@ integration("Phase2 real HTTP + PostgreSQL transactions, no external transport",
   const results=await Promise.all([2,3].map(hours=>call("/appointment-change","POST",change(new Date(+new Date(start)+hours*3600000).toISOString()),"")));
   expect(results.map(r=>r.status).sort()).toEqual([200,403]);
   expect((await call("/appointment-change","POST",{token},"")).status).toBe(403);
+  const cancelled=(await migrator.query("SELECT id,version,starts_at FROM appointments WHERE id=$1",[a.id])).rows[0];
+  // Even a correctly signed, unexpired token with the CURRENT version cannot reopen cancellation.
+  const cancelledToken=new URL(rescheduleUrl(cancelled,24,"https://fixture.invalid")).hash.slice(1);
+  expect((await call("/appointment-change","POST",{token:cancelledToken},"")).status).toBe(403);
   expect((await migrator.query("SELECT id FROM appointments WHERE rescheduled_from=$1",[a.id])).rowCount).toBe(1);
   const successor=(await migrator.query("SELECT patient_id,patient_notes,is_first_visit,insurance_provider FROM appointments WHERE rescheduled_from=$1",[a.id])).rows[0];
   expect(successor).toMatchObject({patient_id:patient,patient_notes:"PRIVATE_HEALTH_FIXTURE",is_first_visit:true,insurance_provider:"PRIVATE_INSURANCE_FIXTURE"});
