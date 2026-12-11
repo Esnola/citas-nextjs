@@ -114,8 +114,10 @@ export function validateTiming(start:Date,s:Pick<repo.Settings,"min_notice_minut
  if(start>addDaysLocal(now,s.max_horizon_days,s.timezone))fail("HORIZON_EXCEEDED",422);
 }
 type Manual={resourceId?:string;adminNotes?:string;notificationExceptionReason?:string;manual:true};
-async function create(c:PoolClient,actor:Actor,v:Booking,s:repo.Settings,now:Date,previous?:string,force=false,eventActor=actor.id,manual?:Manual){
- const profile=manual?await repo.profile(c,actor.id):await usable(c,s,actor,v.channels);
+type LinkedReschedule={appointment:repo.Appointment;adminNotes?:string;notificationExceptionReason?:string};
+async function create(c:PoolClient,actor:Actor,v:Booking,s:repo.Settings,now:Date,previous?:string,force=false,eventActor=actor.id,manual?:Manual,linked?:LinkedReschedule){
+ // Only the validated signed-link path supplies an existing appointment snapshot.
+ const profile=linked?{name:linked.appointment.patient_name,email:linked.appointment.email_snapshot,phone_e164:linked.appointment.phone_snapshot}:manual?await repo.profile(c,actor.id):await usable(c,s,actor,v.channels);
  if(manual){
   if(!(await c.query("SELECT active FROM users WHERE id=$1",[actor.id])).rows[0]?.active)fail("PATIENT_INACTIVE",422);
   if(!profile.name?.trim()||!profile.phone_e164)fail("PROFILE_INCOMPLETE",422);
@@ -134,7 +136,7 @@ async function create(c:PoolClient,actor:Actor,v:Booking,s:repo.Settings,now:Dat
  const candidates=slot.resources.sort((a,b)=>Number(counts.find(x=>x.resource_id===a)?.count??0)-Number(counts.find(x=>x.resource_id===b)?.count??0)||a.localeCompare(b));
  const a=repo.appointmentSchema.parse((await c.query(`INSERT INTO appointments(patient_id,resource_id,starts_at,ends_at,duration_minutes,patient_timezone,patient_notes,is_first_visit,insurance_provider,booking_channels,patient_name,email_snapshot,phone_snapshot,rescheduled_from,admin_notes,notification_exception_reason)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
- [actor.id,candidates[0],start,slot.end,s.appointment_duration_minutes,v.tz,v.notes??null,v.isFirstVisit??null,v.insuranceProvider??null,v.channels,profile.name,profile.email,profile.phone_e164,previous??null,manual?.adminNotes??null,manual?.notificationExceptionReason??null])).rows[0]);
+ [actor.id,candidates[0],start,slot.end,s.appointment_duration_minutes,linked?.appointment.patient_timezone??v.tz,v.notes??null,v.isFirstVisit??null,v.insuranceProvider??null,v.channels,profile.name,profile.email,profile.phone_e164,previous??null,linked?.adminNotes??manual?.adminNotes??null,linked?(v.channels.length?linked.notificationExceptionReason??null:"signed_link_no_usable_channel"):manual?.notificationExceptionReason??null])).rows[0]);
  const eventId=await repo.event(c,a.id,previous?"rescheduled":"created",eventActor,previous?{previousAppointmentId:previous}:{});
  await enqueue(c,a,s,eventId,now,previous?"reschedule":"confirmation");await repo.audit(c,eventActor,previous?"appointment.rescheduled":"appointment.created",a.id);
  return {appointment:await dto(c,a,s,now),notifications:await summaries(c,a.id,actor.id)};
@@ -185,20 +187,28 @@ export async function reschedule(pool:Pool,actor:Actor,id:string,input:unknown,k
   return rescheduleInTransaction(c,actor,id,v);
  }),true);
 }
-async function rescheduleInTransaction(c:PoolClient,actor:Actor,id:string,v:z.infer<typeof rescheduleInput>){
+async function rescheduleInTransaction(c:PoolClient,actor:Actor,id:string,v:z.infer<typeof rescheduleInput>,signedLink=false){
   const a=await repo.appointment(c,id);own(a,actor);const s=await repo.settings(c),now=await repo.clock(c);
   if(a.status!=="confirmed")fail("APPOINTMENT_STATE_CONFLICT");
   window(a,s,now,actor);
   if(+a.starts_at===+new Date(v.startsAt)){const result={appointment:await dto(c,a,s,now),previousAppointmentId:id,notifications:await summaries(c,id,actor.id)};return {result,id,status:201};}
-  const channels=await authorizedChannels(c,s,a.patient_id,a.booking_channels);
-  if(!channels.length&&actor.role!=="admin")fail("NO_USABLE_CHANNEL",422);
+  let channels=await authorizedChannels(c,s,a.patient_id,a.booking_channels);
+  if(signedLink&&channels.length){
+   // Keep the original snapshots, but never enqueue to a changed/removed contact.
+   // Consent and enabled-channel filtering above still apply; none is also valid.
+   const current=(await c.query<{email:string|null;phone_e164:string|null}>("SELECT email,phone_e164 FROM users WHERE id=$1",[a.patient_id])).rows[0];
+   channels=channels.filter(ch=>ch==="email"?!!a.email_snapshot&&a.email_snapshot===current?.email:!!a.phone_snapshot&&a.phone_snapshot===current?.phone_e164);
+  }
+  if(!channels.length&&actor.role!=="admin"&&!signedLink)fail("NO_USABLE_CHANNEL",422);
   await c.query("UPDATE appointments SET status='cancelled',cancelled_at=$2,cancelled_by=$3,version=version+1,updated_at=$2 WHERE id=$1",[id,now,actor.id]);await invalidate(c,id);
   const event=await repo.event(c,id,"rescheduled",actor.id);
   await enqueue(c,{...a,booking_channels:channels},s,event,now,"cancellation");
-  // This module creates the successor with the original owner's contact/profile.
+  // Account/admin changes retain their existing profile rules. Signed links reuse
+  // the original owner's contact and clinical snapshots, not new-booking eligibility.
   const owner={id:a.patient_id,role:"patient" as const};
-  const manualRow=actor.role==="admin"?(await c.query("SELECT admin_notes,notification_exception_reason FROM appointments WHERE id=$1",[id])).rows[0]:null;
-  const created=await create(c,owner,{...v,channels,notes:a.patient_notes??undefined,isFirstVisit:a.is_first_visit??undefined,insuranceProvider:a.insurance_provider??undefined},s,now,id,false,actor.id,manualRow?{manual:true,adminNotes:manualRow.admin_notes??undefined,notificationExceptionReason:manualRow.notification_exception_reason??undefined}:undefined);
+  const metadata=actor.role==="admin"||signedLink?(await c.query("SELECT admin_notes,notification_exception_reason FROM appointments WHERE id=$1",[id])).rows[0]:null;
+  const preserved=metadata?{adminNotes:metadata.admin_notes??undefined,notificationExceptionReason:metadata.notification_exception_reason??undefined}:undefined;
+  const created=await create(c,owner,{...v,channels,notes:a.patient_notes??undefined,isFirstVisit:a.is_first_visit??undefined,insuranceProvider:a.insurance_provider??undefined},s,now,id,false,actor.id,actor.role==="admin"?{manual:true,...preserved}:undefined,signedLink?{appointment:a,...preserved}:undefined);
   const result={...created,previousAppointmentId:id};return {result,id:created.appointment.id,status:201};
 }
 /** A capability never becomes a session or a general patient Actor at the API boundary. */
@@ -218,7 +228,7 @@ export async function rescheduleWithLink(pool:Pool,token:unknown,input?:unknown)
   if(+a.starts_at===+new Date(v.startsAt))fail("SLOT_UNCHANGED",422);
   // Validation and mutation share the scheduling lock and transaction. Success cancels
   // the original row (and increments its version); rollback leaves the link usable.
-  const {result}=await rescheduleInTransaction(c,actor,a.id,v);
+  const {result}=await rescheduleInTransaction(c,actor,a.id,v,true);
   return view(result.appointment.startsAt,result.appointment.endsAt);
  },true);
 }
