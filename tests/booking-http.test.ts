@@ -9,6 +9,7 @@ import { appendFileSync,mkdirSync } from "node:fs";
 import { migrate } from "../db/runner";
 import { seed } from "../db/seeds";
 import { book } from "../src/server/services/scheduling";
+import { rescheduleUrl } from "../src/server/services/notifications";
 import { assertTestDatabases } from "./test-database";
 const urls=assertTestDatabases();
 const integration=urls?describe:describe.skip;
@@ -180,6 +181,33 @@ integration("Phase2 real HTTP + PostgreSQL transactions, no external transport",
   expect(JSON.stringify(rows.map(n=>n.payload))).not.toMatch(/PRIVATE_|insurance|notes|resource/i);
   await call(`/appointments/${a.id}/cancel`,"POST",{});
   expect((await migrator.query("SELECT * FROM appointment_events")).rowCount).toBe(2);
+ });
+ it("appointment link previews only its appointment without login and is consumed atomically",async()=>{
+  const a=(await (await call("/appointments","POST",input())).json()).appointment;
+  const target=new Date(+new Date(start)+3600000).toISOString();
+  const other=(await (await call("/appointments","POST",input(target),otherCookie)).json()).appointment;
+  // HTTPS fixture origin for the message URL; requests still go only to the local server.
+  const url=new URL(rescheduleUrl({id:a.id,version:a.version,starts_at:new Date(a.startsAt)},24,"https://fixture.invalid"));
+  expect(url.pathname).toBe("/cambiar-cita");expect(url.search).toBe("");
+  const token=url.hash.slice(1);
+  const change=(startsAt:string)=>({token,change:{startsAt,tz:"Europe/Madrid"}});
+  const preview=await call("/appointment-change","POST",{token},"");
+  expect(preview.status).toBe(200);expect(preview.headers.get("Cache-Control")).toContain("no-store");
+  expect(Object.keys(await preview.json()).sort()).toEqual(["clinic","endsAt","startsAt"]);
+  // The token neither signs in nor authorizes another patient/appointment API.
+  expect((await call("/me/appointments","GET",undefined,"")).status).toBe(401);
+  expect((await call(`/appointments/${other.id}`,"GET",undefined,"")).status).toBe(401);
+  expect((await call("/appointment-change","POST",{...change(target),id:other.id},"")).status).toBe(422);
+  expect((await call("/appointment-change","POST",change(start),"")).status).toBe(422);
+  const failed=await call("/appointment-change","POST",change(target),"");expect(failed.status).toBe(409);
+  expect((await call("/appointment-change","POST",{token},"")).status).toBe(200);
+  const results=await Promise.all([2,3].map(hours=>call("/appointment-change","POST",change(new Date(+new Date(start)+hours*3600000).toISOString()),"")));
+  expect(results.map(r=>r.status).sort()).toEqual([200,403]);
+  expect((await call("/appointment-change","POST",{token},"")).status).toBe(403);
+  expect((await migrator.query("SELECT id FROM appointments WHERE rescheduled_from=$1",[a.id])).rowCount).toBe(1);
+  const successor=(await migrator.query("SELECT patient_id,patient_notes,is_first_visit,insurance_provider FROM appointments WHERE rescheduled_from=$1",[a.id])).rows[0];
+  expect(successor).toMatchObject({patient_id:patient,patient_notes:"PRIVATE_HEALTH_FIXTURE",is_first_visit:true,insurance_provider:"PRIVATE_INSURANCE_FIXTURE"});
+  expect((await migrator.query("SELECT status FROM appointments WHERE id=$1",[other.id])).rows[0].status).toBe("confirmed");
  });
  it("HTTP booking vs time_off shares clinical lock: exactly one winner, all-or-none blocks",async()=>{
   const end=new Date(+new Date(start)+1800000).toISOString();

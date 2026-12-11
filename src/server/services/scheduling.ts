@@ -8,6 +8,8 @@ import { fail } from "./errors";
 import { addDaysLocal,addMinutes,addHours,boundary,dateInZone,nextDate,dateSpan,dayOfWeek,expandRule,label,timezone,localDate,utc } from "./time";
 import { enqueue,enqueueChangeRequest,invalidate,summaries } from "./notifications";
 import { clinicRecipients } from "./clinic-recipients";
+import { env } from "../env";
+import { readRescheduleCapability,assertRescheduleCapability } from "./reschedule-capability";
 export type Actor={id:number;role:"patient"|"admin"};
 const channel=z.enum(["email","whatsapp"]);
 export const bookingInput=z.strictObject({
@@ -180,6 +182,10 @@ export async function requestChange(pool:Pool,actor:Actor,id:string){
 export async function reschedule(pool:Pool,actor:Actor,id:string,input:unknown,key?:string){
  z.uuid().parse(id);const v=rescheduleInput.parse(input);
  return transaction(pool,async c=>idempotent(c,actor,`reschedule:${id}`,key,v,async()=>{
+  return rescheduleInTransaction(c,actor,id,v);
+ }),true);
+}
+async function rescheduleInTransaction(c:PoolClient,actor:Actor,id:string,v:z.infer<typeof rescheduleInput>){
   const a=await repo.appointment(c,id);own(a,actor);const s=await repo.settings(c),now=await repo.clock(c);
   if(a.status!=="confirmed")fail("APPOINTMENT_STATE_CONFLICT");
   window(a,s,now,actor);
@@ -194,7 +200,27 @@ export async function reschedule(pool:Pool,actor:Actor,id:string,input:unknown,k
   const manualRow=actor.role==="admin"?(await c.query("SELECT admin_notes,notification_exception_reason FROM appointments WHERE id=$1",[id])).rows[0]:null;
   const created=await create(c,owner,{...v,channels,notes:a.patient_notes??undefined,isFirstVisit:a.is_first_visit??undefined,insuranceProvider:a.insurance_provider??undefined},s,now,id,false,actor.id,manualRow?{manual:true,adminNotes:manualRow.admin_notes??undefined,notificationExceptionReason:manualRow.notification_exception_reason??undefined}:undefined);
   const result={...created,previousAppointmentId:id};return {result,id:created.appointment.id,status:201};
- }),true);
+}
+/** A capability never becomes a session or a general patient Actor at the API boundary. */
+export async function rescheduleWithLink(pool:Pool,token:unknown,input?:unknown){
+ const capability=readRescheduleCapability(token,env().AUTH_SECRET);
+ const v=input===undefined?undefined:rescheduleInput.parse(input);
+ return transaction(pool,async c=>{
+  const a=await repo.appointment(c,capability.id),now=await repo.clock(c);
+  if(!a)fail("RESCHEDULE_LINK_INVALID",403);
+  assertRescheduleCapability(capability,a,now);
+  if(!(await c.query("SELECT active FROM users WHERE id=$1",[a.patient_id])).rows[0]?.active)fail("RESCHEDULE_LINK_INVALID",403);
+  const s=await repo.settings(c),actor:Actor={id:a.patient_id,role:"patient"};
+  window(a,s,now,actor);
+  // Only this small allowlisted view is ever returned; never notes, contacts or successor IDs.
+  const view=(startsAt:string,endsAt:string)=>({startsAt,endsAt,clinic:{name:s.clinic_name,address:s.clinic_address,timezone:s.timezone}});
+  if(!v)return view(a.starts_at.toISOString(),a.ends_at.toISOString());
+  if(+a.starts_at===+new Date(v.startsAt))fail("SLOT_UNCHANGED",422);
+  // Validation and mutation share the scheduling lock and transaction. Success cancels
+  // the original row (and increments its version); rollback leaves the link usable.
+  const {result}=await rescheduleInTransaction(c,actor,a.id,v);
+  return view(result.appointment.startsAt,result.appointment.endsAt);
+ },true);
 }
 export async function detail(pool:Pool,actor:Actor,id:string){
  z.uuid().parse(id);const c=await pool.connect();

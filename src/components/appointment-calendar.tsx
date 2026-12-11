@@ -4,7 +4,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import { Button } from "@/components/ui/button";
 
 export type CalendarSlot={startUtc:string;endUtc:string;labelLocal:string;available:boolean};
-type Props={timezone:string;value:CalendarSlot|null;onChange:(slot:CalendarSlot|null)=>void;onValidityChange?:(valid:boolean)=>void;disabled?:boolean;refreshKey?:number};
+type Props={timezone:string;value:CalendarSlot|null;onChange:(slot:CalendarSlot|null)=>void;onValidityChange?:(valid:boolean)=>void;disabled?:boolean;refreshKey?:number;initialDate?:string};
 const weekdays=["lunes","martes","miércoles","jueves","viernes","sábado","domingo"];
 function dateOf(iso:string,zone:string){return Temporal.Instant.from(iso).toZonedDateTimeISO(zone).toPlainDate().toString();}
 function dateLabel(date:string,options:Intl.DateTimeFormatOptions){
@@ -12,10 +12,10 @@ function dateLabel(date:string,options:Intl.DateTimeFormatOptions){
 }
 
 /** Shared booking control. Only the existing availability endpoint decides which slots are selectable. */
-export function AppointmentCalendar({timezone,value,onChange,onValidityChange,disabled=false,refreshKey=0}:Props){
+export function AppointmentCalendar({timezone,value,onChange,onValidityChange,disabled=false,refreshKey=0,initialDate}:Props){
  const id=useId();
- const [month,setMonth]=useState(()=>Temporal.PlainDate.from(value?dateOf(value.startUtc,timezone):Temporal.Now.plainDateISO(timezone)).with({day:1}).toString());
- const [day,setDay]=useState(()=>value?dateOf(value.startUtc,timezone):Temporal.Now.plainDateISO(timezone).toString());
+ const [month,setMonth]=useState(()=>Temporal.PlainDate.from(value?dateOf(value.startUtc,timezone):initialDate?dateOf(initialDate,timezone):Temporal.Now.plainDateISO(timezone)).with({day:1}).toString());
+ const [day,setDay]=useState(()=>value?dateOf(value.startUtc,timezone):initialDate?dateOf(initialDate,timezone):Temporal.Now.plainDateISO(timezone).toString());
  const [result,setResult]=useState<{key:string;slots:CalendarSlot[]}|null>(null);
  const [error,setError]=useState(""),[retry,setRetry]=useState(0);
  const key=`${month}:${timezone}:${refreshKey}:${retry}`;

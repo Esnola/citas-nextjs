@@ -9,9 +9,13 @@ import { formatInTimeZone } from "./notification-time";
 import { env } from "../env";
 import { trackOutgoing } from "./conversations";
 import { clinicRecipients } from "./clinic-recipients";
+import { issueRescheduleCapability } from "./reschedule-capability";
 export function canonicalOffsets(values:number[]){return [...new Set([120,...values])].sort((a,b)=>a-b);}
-export function rescheduleUrl(id:string,appUrl=env().AUTH_URL){
- return new URL(`/mis-citas/${id}/reprogramar`,appUrl).href;
+export function rescheduleUrl(a:Pick<Appointment,"id"|"version"|"starts_at">,windowHours:number,appUrl=env().AUTH_URL){
+ const expires=Math.floor((a.starts_at.getTime()-windowHours*3600_000)/1000);
+ const url=new URL("/cambiar-cita",appUrl);
+ url.hash=issueRescheduleCapability({id:a.id,version:a.version,expires},env().AUTH_SECRET);
+ return url.href;
 }
 function clinicMessage(a:Appointment,s:Settings,intro:string):RenderedContent{
  return renderedContentSchema.parse({
@@ -61,7 +65,7 @@ export async function enqueue(c:PoolClient,a:Appointment,s:Settings,eventId:stri
    appointmentId:a.id,
    patientName:a.patient_name,clinicName:s.clinic_name,clinicAddress:s.clinic_address,
    dateLabel:formatInTimeZone(a.starts_at,s.timezone,"date"),timeLabel:formatInTimeZone(a.starts_at,s.timezone,"time"),
-   manageUrl:kind==="confirmation"||kind==="reschedule"?rescheduleUrl(a.id):new URL("/mis-citas/"+a.id,env().AUTH_URL).href,
+   manageUrl:kind!=="cancellation"?rescheduleUrl(a,s.cancellation_window_hours):new URL("/mis-citas/"+a.id,env().AUTH_URL).href,
   },notificationId);}catch{renderFailed=true;}
   if(job.kind==="clinic_notice" && job.channel==="whatsapp" && kind==="cancellation")
    rendered=clinicMessage(a,s,"Cita anulada.");
