@@ -2,7 +2,8 @@
 
 ## Cambio limitado desde el aviso — NO PROBADO
 
-`/cambiar-cita` reutiliza `AppointmentCalendar`, `Button`, `booking-panel`,
+`/c` (enlaces nuevos) y `/cambiar-cita` (compatibilidad) muestran el mismo panel
+sin redirección. Reutiliza `AppointmentCalendar`, `Button`, `booking-panel`,
 `selection` y los mensajes accesibles existentes. Muestra clínica y horario
 actual; los datos personales y notas se conservan en servidor y no se muestran.
 Una única acción «Confirmar cambio», con selección de nuevo horario, espera,

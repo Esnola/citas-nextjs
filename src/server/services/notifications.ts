@@ -13,7 +13,7 @@ import { issueRescheduleCapability } from "./reschedule-capability";
 export function canonicalOffsets(values:number[]){return [...new Set([120,...values])].sort((a,b)=>a-b);}
 export function rescheduleUrl(a:Pick<Appointment,"id"|"version"|"starts_at">,windowHours:number,appUrl=env().AUTH_URL){
  const expires=Math.floor((a.starts_at.getTime()-windowHours*3600_000)/1000);
- const url=new URL("/cambiar-cita",appUrl);
+ const url=new URL("/c",appUrl);
  url.hash=issueRescheduleCapability({id:a.id,version:a.version,expires},env().AUTH_SECRET);
  return url.href;
 }

@@ -66,22 +66,23 @@ test("real limited link changes only its appointment; expired and forged links s
   const a=await appointment(current),other=await appointment(otherTime);
   const expires=Math.floor((+current-86400000)/1000);
   const token=issueRescheduleCapability({...a,expires},process.env.AUTH_SECRET!);
-  async function open(value:string){await page.goto("about:blank");await page.goto("/cambiar-cita#"+value);}
+  async function open(value:string){await page.goto("about:blank");await page.goto("/c#"+value);}
   await page.setViewportSize({width:375,height:812});
   await open(issueRescheduleCapability({...a,expires:Math.floor(Date.now()/1000)-60},process.env.AUTH_SECRET!));
   await expect(page.getByText(/Este enlace no es válido/)).toBeVisible();
   await expect(page.getByRole("button",{name:"Confirmar cambio",exact:true})).toHaveCount(0);
   await page.screenshot({path:"evidence/appointment-change-expired-375.png",fullPage:true});
   // Retarget a genuine bearer link without its signing key: no other appointment may be read.
-  const [payload,signature]=token.split(".");
-  const forged=Buffer.from(JSON.stringify({...JSON.parse(Buffer.from(payload,"base64url").toString()),id:other.id})).toString("base64url")+"."+signature;
+  const forgedBytes=Buffer.from(token,"base64url");
+  Buffer.from(other.id.replaceAll("-",""),"hex").copy(forgedBytes,0);
+  const forged=forgedBytes.toString("base64url");
   await open(forged);
   await expect(page.getByText(/Este enlace no es válido/)).toBeVisible();
   await expect(page.getByText("Cita actual:",{exact:false})).toHaveCount(0);
   await page.screenshot({path:"evidence/appointment-change-other-375.png",fullPage:true});
   await open(token);
   await expect(page.getByRole("heading",{name:"Clínica fixture",exact:true})).toBeVisible();
-  await expect(page).toHaveURL(/\/cambiar-cita$/);
+  await expect(page).toHaveURL(/\/c$/);
   const time=new Intl.DateTimeFormat("es-ES",{timeZone:"Europe/Madrid",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(next);
   await page.getByRole("button",{name:time,exact:true}).click();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

@@ -188,7 +188,7 @@ integration("Phase2 real HTTP + PostgreSQL transactions, no external transport",
   const other=(await (await call("/appointments","POST",input(target),otherCookie)).json()).appointment;
   // HTTPS fixture origin for the message URL; requests still go only to the local server.
   const url=new URL(rescheduleUrl({id:a.id,version:a.version,starts_at:new Date(a.startsAt)},24,"https://fixture.invalid"));
-  expect(url.pathname).toBe("/cambiar-cita");expect(url.search).toBe("");
+  expect(url.pathname).toBe("/c");expect(url.search).toBe("");
   const token=url.hash.slice(1);
   const change=(startsAt:string)=>({token,change:{startsAt,tz:"Europe/Madrid"}});
   const preview=await call("/appointment-change","POST",{token},"");
